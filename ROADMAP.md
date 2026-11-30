@@ -75,7 +75,7 @@ generation status tracking.
   Supabase), and generated the queued test job through ComfyUI.
   See `ROADMAP_PHASE3_WINDOWS.md`.
 
-### Phase 4 — AI Image Studio 🔶 Built — PC live test remaining
+### Phase 4 — AI Image Studio ✅ Complete (v1)
 
 Full scope: text-to-image, image-to-image, editing, prompt
 enhancement, background removal, upscaling, variations,
@@ -104,9 +104,13 @@ downloads. Starts with Stable Diffusion 1.5.
   finished PNG and stores the public URL, and a `--backfill`
   pass repairs the pre-fix assets. Upload path, public fetch
   and duplicate-safety all verified against the live bucket.
-- Remaining for v1: the live test on the owner's PC — see
-  `ROADMAP_PHASE4_WINDOWS.md`. Later iterations: image-to-image,
-  editing, background removal, upscaling, variations.
+- Live test on the owner's PC PASSED 1 Dec 2026: a Studio job
+  ("generate dr doom image") ran end-to-end from the website —
+  enhanced prompt, generation, succeeded status — and after the
+  storage fix + `--backfill`, the gallery renders the images
+  from their public cloud URLs (independently re-fetched and
+  verified). Later iterations: image-to-image, editing,
+  background removal, upscaling, variations.
 
 ### Phase 5 — AI Video Studio ⬜ Not started
 
