@@ -289,6 +289,29 @@ def ollama_generate(cfg, prompt, model="llama3.2:3b"):
     return resp.json()["response"]
 
 
+def enhance_prompt(cfg, prompt):
+    """Ask the local LLM to expand a rough idea into a detailed
+    text-to-image prompt. Any failure returns the original prompt —
+    enhancement must never break a generation."""
+    instruction = (
+        "Rewrite this short image idea into ONE detailed text-to-image "
+        "prompt for Stable Diffusion: subject, setting, lighting, style, "
+        "composition, rich visual detail. Reply with ONLY the prompt "
+        f"text, no explanation, no quotes.\n\nIdea: {prompt}"
+    )
+    try:
+        text = ollama_generate(cfg, instruction)
+        text = " ".join(text.strip().strip('"').split())[:600].strip()
+        if len(text) < 10:
+            raise ValueError("enhancer returned an unusable prompt")
+        print(f"[worker] prompt enhanced: {text[:80]}...")
+        return text
+    except Exception as exc:
+        print(f"[worker] prompt enhancement unavailable ({exc}) — "
+              "using the original prompt")
+        return prompt
+
+
 # ---------------------------------------------------------------- registry
 
 def sync_model_registry(cfg, sb):
@@ -327,6 +350,11 @@ def process_job(cfg, sb, job):
               f"{gpu['vram_used_mb']}/{gpu['vram_total_mb']} MB VRAM used")
     try:
         if job["type"] == "image":
+            params = job.get("params") or {}
+            original_prompt = job.get("prompt", "")
+            if params.get("enhance"):
+                job = dict(job)
+                job["prompt"] = enhance_prompt(cfg, original_prompt)
             image = run_image_job(cfg, job)
             url = comfy_view_url(cfg, image)
             sb.insert("assets", {
@@ -339,7 +367,8 @@ def process_job(cfg, sb, job):
                 "url": url,
                 "metadata": {"engine": "comfyui",
                              "model": job.get("model") or cfg["DEFAULT_CKPT"],
-                             "prompt": job.get("prompt", "")},
+                             "prompt": job.get("prompt", ""),
+                             "original_prompt": original_prompt},
                 "updated_at": now_iso(),
             })
             sb.update_job(job_id, status="succeeded", output_url=url)

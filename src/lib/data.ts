@@ -4,6 +4,9 @@ export interface Project { id: string; name: string; status: ProjectStatus; prog
 export interface ProjectMember { projectId: string; email: string; role: "editor" | "viewer"; }
 export interface Task { id: string; projectId: string; title: string; done: boolean; }
 export interface CalEvent { id: string; title: string; date: string; }
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export interface GenJob { id: string; type: string; status: JobStatus; prompt: string; model: string; outputUrl: string | null; error: string | null; createdAt: string; }
+export interface GenAsset { id: string; jobId: string | null; kind: string; name: string; url: string; prompt: string; createdAt: string; }
 export const STATUSES: ProjectStatus[] = ["Planning", "In Progress", "Review", "Done"];
 export const SEED_PROJECTS: Project[] = [
   { id: "p1", name: "Brand Identity Kit", status: "In Progress", progress: 72, due: "2026-12-10", notes: "Logo, colours, type" },

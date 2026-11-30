@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Project, CalEvent, ProjectMember, Task, SEED_PROJECTS, SEED_EVENTS, SEED_TASKS } from "@/lib/data";
+import { Project, CalEvent, ProjectMember, Task, GenJob, GenAsset, uid, SEED_PROJECTS, SEED_EVENTS, SEED_TASKS } from "@/lib/data";
 import { getSupabase } from "@/lib/supabase/client";
 
 interface DataCtx {
@@ -19,6 +19,10 @@ interface DataCtx {
   toggleTask: (taskId: string) => void;
   deleteTask: (taskId: string) => void;
   events: CalEvent[]; addEvent: (e: CalEvent) => void; deleteEvent: (id: string) => void;
+  jobs: GenJob[];
+  assets: GenAsset[];
+  createImageJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean }) => Promise<string | null>;
+  refreshStudio: () => Promise<void>;
   displayName: string; setDisplayName: (v: string) => void;
   workspace: string; setWorkspace: (v: string) => void;
 }
@@ -28,6 +32,10 @@ type ProjectRow = Project & { user_id: string };
 type EventRow = CalEvent & { user_id: string };
 type MemberRow = { project_id: string; member_email: string; role: "editor" | "viewer" };
 type TaskRow = { id: string; project_id: string; title: string; done: boolean };
+type JobRow = { id: string; type: string; status: GenJob["status"]; prompt: string; model: string; output_url: string | null; error: string | null; created_at: string };
+type AssetRow = { id: string; job_id: string | null; kind: string; name: string; url: string; metadata: { prompt?: string } | null; created_at: string };
+const mapJob = (r: JobRow): GenJob => ({ id: r.id, type: r.type, status: r.status, prompt: r.prompt, model: r.model, outputUrl: r.output_url, error: r.error, createdAt: r.created_at });
+const mapAsset = (r: AssetRow): GenAsset => ({ id: r.id, jobId: r.job_id, kind: r.kind, name: r.name, url: r.url, prompt: r.metadata?.prompt ?? "", createdAt: r.created_at });
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
@@ -36,6 +44,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [members, setMembers] = React.useState<ProjectMember[]>([]);
   const [tasks, setTasks] = React.useState<Task[]>(SEED_TASKS);
   const [events, setEvents] = React.useState<CalEvent[]>(SEED_EVENTS);
+  const [jobs, setJobs] = React.useState<GenJob[]>([]);
+  const [assets, setAssets] = React.useState<GenAsset[]>([]);
   const [displayName, setDisplayNameState] = React.useState("Creator");
   const [workspace, setWorkspaceState] = React.useState("CreativeOS");
 
@@ -48,7 +58,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const sb = getSupabase();
     if (!sb) return;
     const myEmail = (email ?? "").toLowerCase();
-    const [profileRes, projectsRes, eventsRes, membersRes, tasksRes] = await Promise.all([
+    const [profileRes, projectsRes, eventsRes, membersRes, tasksRes, jobsRes, assetsRes] = await Promise.all([
       sb.from("profiles").select("display_name, workspace").eq("user_id", uid).maybeSingle(),
       // RLS returns my own projects plus any shared with me.
       sb.from("projects").select("id, name, status, progress, due, notes, user_id").order("created_at", { ascending: false }),
@@ -59,6 +69,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // RLS returns tasks for every project I have a role on.
       // Tolerates the Phase 6 table not existing yet (error -> []).
       sb.from("tasks").select("id, project_id, title, done").order("created_at", { ascending: true }),
+      // Roadmap Phase 4: my generation jobs and assets (owner-only RLS).
+      // Tolerates the tables being absent (error -> []).
+      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("assets").select("id, job_id, kind, name, url, metadata, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(60),
     ]);
     if (!profileRes.data) {
       // First ever load for this account: create the profile and seed
@@ -86,6 +100,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     })));
     setEvents((eventsRes.data ?? []) as CalEvent[]);
     setTasks(((tasksRes.data ?? []) as TaskRow[]).map(t => ({ id: t.id, projectId: t.project_id, title: t.title, done: t.done })));
+    setJobs(((jobsRes.data ?? []) as JobRow[]).map(mapJob));
+    setAssets(((assetsRes.data ?? []) as AssetRow[]).map(mapAsset));
+  }, []);
+
+  const refreshStudio = React.useCallback(async () => {
+    const sb = getSupabase();
+    const uid = userIdRef.current;
+    if (!sb || !uid) return;
+    const [jobsRes, assetsRes] = await Promise.all([
+      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("assets").select("id, job_id, kind, name, url, metadata, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(60),
+    ]);
+    if (jobsRes.data) setJobs((jobsRes.data as JobRow[]).map(mapJob));
+    if (assetsRes.data) setAssets((assetsRes.data as AssetRow[]).map(mapAsset));
   }, []);
 
   // Loading the signed-in user and their cloud data on mount
@@ -139,7 +167,31 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const value: DataCtx = {
     ready, userEmail,
-    projects, events, displayName, workspace, members, tasks,
+    projects, events, displayName, workspace, members, tasks, jobs, assets,
+    refreshStudio,
+    createImageJob: async (input) => {
+      const prompt = input.prompt.trim();
+      if (!prompt) return "Describe the image first.";
+      const sb = getSupabase(); const ownerId = userIdRef.current;
+      if (!sb || !ownerId) return "Cloud is not configured.";
+      const id = "job-" + uid();
+      const params: Record<string, unknown> = {
+        width: input.width, height: input.height, steps: input.steps,
+        negative: input.negative.trim() || "blurry, low quality, deformed, watermark",
+        enhance: input.enhance, filename_prefix: "studio",
+      };
+      if (typeof input.seed === "number" && Number.isFinite(input.seed)) params.seed = input.seed;
+      const { error } = await sb.from("jobs").insert({
+        id, user_id: ownerId, project_id: null, type: "image", status: "queued",
+        model: "", prompt, params,
+      });
+      if (error) return error.message;
+      setJobs(prev => [{
+        id, type: "image", status: "queued" as const, prompt, model: "",
+        outputUrl: null, error: null, createdAt: new Date().toISOString(),
+      }, ...prev]);
+      return null;
+    },
     signOut: () => {
       // Full-page navigation on purpose: clears all in-memory state and
       // lets the proxy re-check the session on the next request.

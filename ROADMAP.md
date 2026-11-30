@@ -75,11 +75,32 @@ generation status tracking.
   Supabase), and generated the queued test job through ComfyUI.
   See `ROADMAP_PHASE3_WINDOWS.md`.
 
-### Phase 4 — AI Image Studio ⬜ Not started
+### Phase 4 — AI Image Studio 🔶 Built — PC live test remaining
 
-Text-to-image, image-to-image, editing, prompt enhancement, background
-removal, upscaling, variations, resolution/aspect controls, generation
-history, asset management, downloads. Starts with Stable Diffusion 1.5.
+Full scope: text-to-image, image-to-image, editing, prompt
+enhancement, background removal, upscaling, variations,
+resolution/aspect controls, generation history, asset management,
+downloads. Starts with Stable Diffusion 1.5.
+
+- **v1 (built 1 Dec 2026):** `/studio` page — prompt + negative
+  prompt, size presets (512×512 / 512×768 / 768×512), steps slider,
+  optional seed, **prompt enhancement toggle** (the worker asks
+  Ollama to expand the prompt; any Ollama failure falls back to the
+  original prompt). Generate inserts a `jobs` row; the page polls
+  every 4 s so status flips queued → running → succeeded live;
+  finished images appear in a gallery from the `assets` table with
+  open/save links. DataProvider gained jobs/assets state,
+  `createImageJob` and `refreshStudio`.
+- Verified here: lint clean, production build passes (`/studio`
+  route present); a Studio-shaped job inserted through the REST
+  API was claimed by the worker, exercised the enhancement
+  fallback, and its failure was written back correctly.
+- Result images are served by ComfyUI on the owner's PC
+  (localhost URLs), so the gallery displays in the PC's browser;
+  cloud asset storage arrives in Phase 12.
+- Remaining for v1: the live test on the owner's PC — see
+  `ROADMAP_PHASE4_WINDOWS.md`. Later iterations: image-to-image,
+  editing, background removal, upscaling, variations.
 
 ### Phase 5 — AI Video Studio ⬜ Not started
 

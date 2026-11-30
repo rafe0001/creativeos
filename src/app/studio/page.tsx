@@ -1,0 +1,197 @@
+"use client";
+import * as React from "react";
+import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink } from "lucide-react";
+import { useData } from "@/components/data-provider";
+import { GenJob } from "@/lib/data";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+
+const SIZES = [
+  { id: "512x512", label: "Square — 512 × 512", width: 512, height: 512 },
+  { id: "512x768", label: "Portrait — 512 × 768", width: 512, height: 768 },
+  { id: "768x512", label: "Landscape — 768 × 512", width: 768, height: 512 },
+] as const;
+
+const STATUS_STYLE: Record<GenJob["status"], string> = {
+  queued: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+  running: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
+  succeeded: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+  failed: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30",
+  cancelled: "bg-muted text-muted-foreground border-border",
+};
+
+function StatusChip({ status }: { status: GenJob["status"] }) {
+  return <Badge variant="outline" className={STATUS_STYLE[status]}>{status}</Badge>;
+}
+
+export default function StudioPage() {
+  const { jobs, assets, createImageJob, refreshStudio } = useData();
+  const [prompt, setPrompt] = React.useState("");
+  const [negative, setNegative] = React.useState("");
+  const [sizeId, setSizeId] = React.useState<(typeof SIZES)[number]["id"]>("512x512");
+  const [steps, setSteps] = React.useState(20);
+  const [seed, setSeed] = React.useState("");
+  const [enhance, setEnhance] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  // Live status: re-read jobs + assets every 4 seconds while the
+  // page is open, so a job flips queued -> running -> succeeded
+  // on its own as the local worker processes it.
+  const refreshRef = React.useRef(refreshStudio);
+  React.useEffect(() => { refreshRef.current = refreshStudio; }, [refreshStudio]);
+  React.useEffect(() => {
+    const t = setInterval(() => { void refreshRef.current(); }, 4000);
+    return () => clearInterval(t);
+  }, []);
+
+  const images = assets.filter(a => a.kind === "image");
+  const hasQueued = jobs.some(j => j.status === "queued");
+
+  const generate = async () => {
+    setError(null);
+    const size = SIZES.find(s => s.id === sizeId) ?? SIZES[0];
+    const seedNum = seed.trim() === "" ? undefined : Number(seed.trim());
+    if (seedNum !== undefined && !Number.isFinite(seedNum)) { setError("Seed must be a number (or left blank)."); return; }
+    setBusy(true);
+    const err = await createImageJob({
+      prompt, negative, width: size.width, height: size.height,
+      steps, seed: seedNum, enhance,
+    });
+    setBusy(false);
+    if (err) setError(err);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold flex items-center gap-2"><WandSparkles className="h-5 w-5" /> AI Image Studio</h2>
+          <p className="text-sm text-muted-foreground mt-1">Describe an image — your PC&apos;s GPU paints it. Free, local, unlimited.</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => void refreshStudio()}><RefreshCw className="h-4 w-4 mr-2" /> Refresh</Button>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle>Create</CardTitle>
+            <CardDescription>Jobs run on your laptop&apos;s worker (ComfyUI + SD 1.5).</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="prompt">Prompt</Label>
+              <Textarea id="prompt" rows={3} value={prompt} onChange={e => setPrompt(e.target.value)}
+                placeholder="a lighthouse on a cliff at sunset, waves crashing, dramatic sky" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="negative">Negative prompt <span className="text-muted-foreground">(what to avoid)</span></Label>
+              <Input id="negative" value={negative} onChange={e => setNegative(e.target.value)}
+                placeholder="blurry, low quality, deformed, watermark" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="size">Size</Label>
+                <select id="size" value={sizeId} onChange={e => setSizeId(e.target.value as typeof sizeId)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
+                  {SIZES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="seed">Seed <span className="text-muted-foreground">(blank = random)</span></Label>
+                <Input id="seed" value={seed} onChange={e => setSeed(e.target.value)} placeholder="42" inputMode="numeric" />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="steps">Steps: {steps} <span className="text-muted-foreground">(more = slower, finer)</span></Label>
+              <input id="steps" type="range" min={10} max={40} step={1} value={steps}
+                onChange={e => setSteps(Number(e.target.value))} className="w-full accent-primary" />
+            </div>
+            <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
+              <input type="checkbox" checked={enhance} onChange={e => setEnhance(e.target.checked)} className="mt-0.5 accent-primary" />
+              <span className="text-sm">
+                <span className="font-medium">Enhance prompt with AI</span>
+                <span className="block text-muted-foreground">Your local Llama expands a rough idea into a detailed prompt before painting. Adds a few seconds.</span>
+              </span>
+            </label>
+            {error && <p className="text-sm text-red-500 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {error}</p>}
+            <Button className="w-full" onClick={generate} disabled={busy || !prompt.trim()}>
+              <ImagePlus className="h-4 w-4 mr-2" /> {busy ? "Queuing…" : "Generate image"}
+            </Button>
+            {hasQueued && (
+              <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
+                A job is waiting in the queue. It starts as soon as the worker is running on your PC —
+                ComfyUI open plus <code>worker\venv\Scripts\python.exe worker\worker.py</code> (see ROADMAP_PHASE3_WINDOWS.md).
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-3">
+          <CardHeader>
+            <CardTitle>Queue &amp; history</CardTitle>
+            <CardDescription>Newest first. Status updates automatically every few seconds.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {jobs.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No generations yet — write a prompt and hit Generate.</p>
+            ) : (
+              <ul className="space-y-3">
+                {jobs.map(j => (
+                  <li key={j.id} className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{j.prompt || "(no prompt)"}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {new Date(j.createdAt).toLocaleString()} • {j.type}
+                      </p>
+                      {j.status === "failed" && j.error && (
+                        <p className="text-xs text-red-500 mt-1 break-words">{j.error}</p>
+                      )}
+                    </div>
+                    <StatusChip status={j.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Gallery</CardTitle>
+          <CardDescription>
+            Your generated images. They are served by ComfyUI on your PC, so they display when it is
+            running, in this machine&apos;s browser.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {images.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing here yet — your finished generations will appear here.</p>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+              {images.map(a => (
+                <figure key={a.id} className="space-y-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={a.url} alt={a.prompt || a.name} loading="lazy"
+                    className="aspect-square w-full rounded-lg border object-cover bg-muted" />
+                  <figcaption className="space-y-1">
+                    <p className="text-xs text-muted-foreground line-clamp-2">{a.prompt || a.name}</p>
+                    <a href={a.url} target="_blank" rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                      <ExternalLink className="h-3 w-3" /> Open / save
+                    </a>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
