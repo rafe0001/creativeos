@@ -288,7 +288,7 @@ def run_video_job(cfg, job):
     ckpt = job.get("model") or cfg["DEFAULT_CKPT"]
     workflow = build_video_workflow(job.get("prompt", ""), params, ckpt)
     resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
-                         json={"prompt": workflow}, timeout=30)
+                         json={"prompt": workflow}, timeout=180)
     resp.raise_for_status()
     data = resp.json()
     if data.get("node_errors"):
@@ -299,10 +299,13 @@ def run_video_job(cfg, job):
     deadline = time.time() + int(params.get("timeout", 900))
     while time.time() < deadline:
         time.sleep(3)
-        hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
-                            timeout=15)
-        hist.raise_for_status()
-        entry = hist.json().get(prompt_id)
+        try:
+            hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
+                                timeout=30)
+            hist.raise_for_status()
+            entry = hist.json().get(prompt_id)
+        except requests.RequestException:
+            continue  # ComfyUI busy mid-render; keep waiting
         if not entry:
             continue
         status = entry.get("status", {})
@@ -325,14 +328,25 @@ def comfy_checkpoints(cfg):
 
 
 def comfy_motion_modules(cfg):
-    try:
-        resp = requests.get(
-            f"{cfg['COMFYUI_URL']}/object_info/ADE_AnimateDiffLoader", timeout=10)
-        resp.raise_for_status()
-        info = resp.json()["ADE_AnimateDiffLoader"]["input"]["required"]
-        return info["motion_module"][0]
-    except Exception:
-        return []
+    # AnimateDiff-Evolved has renamed its loader node across versions;
+    # accept the motion-module list from any of the known class names.
+    for cls in ("ADE_AnimateDiffLoader", "ADE_AnimateDiffLoaderWithSettings",
+                "ADE_LoadAnimateDiffModel"):
+        try:
+            resp = requests.get(
+                f"{cfg['COMFYUI_URL']}/object_info/{cls}", timeout=20)
+            resp.raise_for_status()
+            node = resp.json().get(cls)
+            if not node:
+                continue
+            inputs = node.get("input", {})
+            for section in ("required", "optional"):
+                fields = inputs.get(section, {})
+                if "motion_module" in fields:
+                    return fields["motion_module"][0]
+        except Exception:
+            continue
+    return []
 
 
 def run_image_job(cfg, job):
@@ -341,7 +355,7 @@ def run_image_job(cfg, job):
     ckpt = job.get("model") or cfg["DEFAULT_CKPT"]
     workflow = build_image_workflow(job.get("prompt", ""), params, ckpt)
     resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
-                         json={"prompt": workflow}, timeout=30)
+                         json={"prompt": workflow}, timeout=180)
     resp.raise_for_status()
     data = resp.json()
     if data.get("node_errors"):
@@ -352,10 +366,13 @@ def run_image_job(cfg, job):
     deadline = time.time() + int(params.get("timeout", 600))
     while time.time() < deadline:
         time.sleep(2)
-        hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
-                            timeout=15)
-        hist.raise_for_status()
-        entry = hist.json().get(prompt_id)
+        try:
+            hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
+                                timeout=30)
+            hist.raise_for_status()
+            entry = hist.json().get(prompt_id)
+        except requests.RequestException:
+            continue  # ComfyUI busy mid-render; keep waiting
         if not entry:
             continue
         status = entry.get("status", {})
