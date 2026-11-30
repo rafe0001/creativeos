@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CreativeOS
 
-## Getting Started
+A personal creative workspace — projects, calendar, and analytics in one responsive, dark-mode dashboard.
 
-First, run the development server:
+Built by **Rafe Ajaz**.
 
+**Live demo:** https://creativeos-topaz.vercel.app
+
+## Features
+- **Dashboard** — live stats from your real projects and events
+- **Projects** — add, search, filter, set status, drag progress, delete (saved on-device)
+- **Calendar** — month view with event / due-date markers, add & delete events
+- **Analytics** — live totals, average progress, projects by status
+- **Settings** — display name, workspace name, Dark / Light / System theme (saved)
+- Dark mode by default, fully responsive with a mobile menu
+
+## Tech Stack
+- Next.js 16 (App Router, Turbopack) + TypeScript
+- Tailwind CSS v4
+- shadcn/ui + lucide-react + next-themes
+- Data (Phase 2): browser localStorage — no account or backend yet
+
+## Run locally
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# open http://localhost:3000
+```
+Production check:
+```bash
+npm run lint
+npm run build
+npm run start
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Build history
+- **Phase 1** — foundation: Next.js + TypeScript + Tailwind + shadcn/ui, dark dashboard, functional navigation (5 routes)
+- **Phase 2** — all pages functional with on-device saved data
+- **Phase 3** — GitHub backup + live deploy (Vercel)
