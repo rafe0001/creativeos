@@ -1,5 +1,7 @@
 export type ProjectStatus = "Planning" | "In Progress" | "Review" | "Done";
-export interface Project { id: string; name: string; status: ProjectStatus; progress: number; due: string; notes: string; }
+export type ProjectRole = "owner" | "editor" | "viewer";
+export interface Project { id: string; name: string; status: ProjectStatus; progress: number; due: string; notes: string; role?: ProjectRole; }
+export interface ProjectMember { projectId: string; email: string; role: "editor" | "viewer"; }
 export interface CalEvent { id: string; title: string; date: string; }
 export const STATUSES: ProjectStatus[] = ["Planning", "In Progress", "Review", "Done"];
 export const SEED_PROJECTS: Project[] = [

@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="border-t p-4 space-y-2">
           {userEmail && <p className="text-xs text-muted-foreground break-all">{userEmail}</p>}
           <Button variant="outline" size="sm" className="w-full" onClick={signOut}><LogOut className="h-4 w-4 mr-2" /> Sign out</Button>
-          <p className="text-xs text-muted-foreground">Phase 4 — Cloud sync<br/>Next.js • Supabase • Vercel</p>
+          <p className="text-xs text-muted-foreground">Phase 5 — Collaboration<br/>Next.js • Supabase • Vercel</p>
         </div>
       </aside>
 

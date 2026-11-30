@@ -20,7 +20,7 @@ export default function SettingsPage() {
       <div><h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Settings</h2><p className="text-muted-foreground mt-1">These settings actually save — try refreshing the page after saving.</p></div>
       <Card><CardHeader><CardTitle>Account</CardTitle><CardDescription>{userEmail ? `Signed in as ${userEmail}` : "Not signed in"}</CardDescription></CardHeader>
         <CardContent><Button variant="outline" onClick={signOut}>Sign out</Button></CardContent></Card>
-      <Card><CardHeader><CardTitle>Profile</CardTitle><CardDescription>Saved to your account in the cloud — synced across your devices (Phase 4)</CardDescription></CardHeader>
+      <Card><CardHeader><CardTitle>Profile</CardTitle><CardDescription>Saved to your account in the cloud — synced across your devices</CardDescription></CardHeader>
         <CardContent><form onSubmit={save} className="space-y-4">
           <div><Label htmlFor="dn">Display name</Label><Input id="dn" value={name} onChange={e => setName(e.target.value)} /></div>
           <div><Label htmlFor="wn">Workspace name</Label><Input id="wn" value={ws} onChange={e => setWs(e.target.value)} /></div>

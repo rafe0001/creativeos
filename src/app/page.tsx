@@ -22,7 +22,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Welcome back, {displayName}</h2>
         <p className="text-muted-foreground mt-1">Live data — add a project and these numbers change.</p></div>
-        <Badge variant="secondary">Phase 4 • Cloud sync</Badge>
+        <Badge variant="secondary">Phase 5 • Collaboration</Badge>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map(s => (
