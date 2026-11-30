@@ -48,12 +48,30 @@ and the platform tables: **projects, jobs, assets, models, workflows**
 table below). Complete once `supabase-roadmap-phase2.sql` has been run
 in the Supabase SQL editor.
 
-### Phase 3 — Local AI Infrastructure ⬜ Not started
+### Phase 3 — Local AI Infrastructure 🔶 In progress
 
 ComfyUI install and configuration, Ollama integration, FastAPI
 backend, RTX 4050 GPU detection, AI model registry, local worker,
 generation queue, model loading/unloading, GPU memory monitoring,
 generation status tracking.
+
+- **Step 1 ✅ complete (30 Nov 2026):** ComfyUI (git install on
+  `D:\ComfyUI-git`, Python 3.13 venv, PyTorch CUDA 13) + SD 1.5 —
+  first image generated via the ComfyUI API in 14.42 s on the
+  RTX 4050. Ollama 0.40.19 + `llama3.2:3b` (models on
+  `D:\Ollama\models`) answered a test chat. Smart App Control
+  stayed ON (the portable build is blocked by it; the git install
+  is not).
+- **Step 2 — built and queue-tested (30 Nov 2026):** `worker/`
+  contains the local worker (Supabase sign-in, jobs-queue polling,
+  ComfyUI execution, status/asset write-back, VRAM unload after
+  each job, model-registry sync, nvidia-smi GPU detection) and a
+  FastAPI backend (`/health`, `/gpu`, `/models/local`, `/chat`).
+  Queue mechanics verified end-to-end against the live database
+  with a test account (queue → claim → run → write-back). The
+  live happy-path run on the owner's PC (real generation through
+  the worker) is the remaining check — see
+  `ROADMAP_PHASE3_WINDOWS.md`.
 
 ### Phase 4 — AI Image Studio ⬜ Not started
 

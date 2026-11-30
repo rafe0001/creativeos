@@ -1,0 +1,408 @@
+"""
+CreativeOS local worker (Roadmap Phase 3, Step 2).
+
+Runs on the owner's PC. It signs in to Supabase with the owner's own
+CreativeOS account (so Row Level Security applies exactly as it does
+in the web app), watches the `jobs` table for queued work, and runs
+each job on the local AI engines:
+
+  - image jobs  -> ComfyUI  (Stable Diffusion on the RTX 4050)
+  - (video / audio / upscale jobs are left queued for later phases)
+
+Results are written back to Supabase: the job's status and output URL,
+plus one row in `assets` per generated file. The worker only makes
+outbound connections; nothing on the PC is exposed to the internet.
+
+Usage:
+    python worker.py              # run the queue loop
+    python worker.py --test-job   # queue one sample image job, then run
+
+Configuration lives in worker/.env (see .env.example).
+"""
+
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
+
+import requests
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+DEFAULTS = {
+    "COMFYUI_URL": "http://127.0.0.1:8188",
+    "OLLAMA_URL": "http://127.0.0.1:11434",
+    "POLL_SECONDS": "5",
+    "DEFAULT_CKPT": "v1-5-pruned-emaonly-fp16.safetensors",
+}
+
+
+# ---------------------------------------------------------------- config
+
+def load_config():
+    """Read worker/.env (simple KEY=VALUE lines) plus real env vars."""
+    cfg = dict(DEFAULTS)
+    env_path = os.path.join(HERE, ".env")
+    if os.path.exists(env_path):
+        with open(env_path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                cfg[key.strip()] = value.strip()
+    for key in list(cfg) + ["SUPABASE_URL", "SUPABASE_ANON_KEY",
+                            "WORKER_EMAIL", "WORKER_PASSWORD"]:
+        if os.environ.get(key):
+            cfg[key] = os.environ[key]
+    missing = [k for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY",
+                           "WORKER_EMAIL", "WORKER_PASSWORD") if not cfg.get(k)]
+    if missing:
+        raise SystemExit(
+            "Missing config: " + ", ".join(missing) +
+            " — copy worker/.env.example to worker/.env and fill it in."
+        )
+    return cfg
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------- supabase
+
+class Supabase:
+    """Minimal Supabase Auth + REST client scoped to one signed-in user."""
+
+    def __init__(self, cfg):
+        self.url = cfg["SUPABASE_URL"].rstrip("/")
+        self.key = cfg["SUPABASE_ANON_KEY"]
+        self.email = cfg["WORKER_EMAIL"]
+        self.password = cfg["WORKER_PASSWORD"]
+        self.token = None
+        self.user_id = None
+        self.sign_in()
+
+    def sign_in(self):
+        resp = requests.post(
+            f"{self.url}/auth/v1/token",
+            params={"grant_type": "password"},
+            headers={"apikey": self.key, "Content-Type": "application/json"},
+            json={"email": self.email, "password": self.password},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        self.token = data["access_token"]
+        self.user_id = data["user"]["id"]
+        print(f"[worker] signed in as {self.email} (user {self.user_id})")
+
+    def _headers(self, extra=None):
+        headers = {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+        }
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def request(self, method, path, **kwargs):
+        """REST call with one automatic re-login on an expired token."""
+        resp = requests.request(
+            method, f"{self.url}/rest/v1/{path}",
+            headers=self._headers(kwargs.pop("headers", None)),
+            timeout=kwargs.pop("timeout", 30), **kwargs,
+        )
+        if resp.status_code == 401:
+            self.sign_in()
+            resp = requests.request(
+                method, f"{self.url}/rest/v1/{path}",
+                headers=self._headers(), timeout=30, **kwargs,
+            )
+        resp.raise_for_status()
+        return resp.json() if resp.content else None
+
+    def next_queued_job(self):
+        rows = self.request(
+            "GET", "jobs",
+            params={"status": "eq.queued", "order": "created_at.asc", "limit": "1"},
+        )
+        return rows[0] if rows else None
+
+    def update_job(self, job_id, **fields):
+        fields["updated_at"] = now_iso()
+        return self.request(
+            "PATCH", "jobs", params={"id": f"eq.{job_id}"}, json=fields,
+        )
+
+    def insert(self, table, row):
+        return self.request(
+            "POST", table, json=row,
+            headers={"Prefer": "return=representation"},
+        )
+
+    def upsert(self, table, row):
+        return self.request(
+            "POST", table, json=row,
+            params={"on_conflict": "id"},
+            headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+
+
+# ---------------------------------------------------------------- gpu
+
+def gpu_info():
+    """RTX GPU name + VRAM via nvidia-smi; None when unavailable."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=name,memory.total,memory.used",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if out.returncode != 0:
+            return None
+        name, total, used = [p.strip() for p in out.stdout.strip().split(",")]
+        return {"name": name, "vram_total_mb": int(total), "vram_used_mb": int(used)}
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- comfyui
+
+def build_image_workflow(prompt, params, ckpt):
+    """The same SD 1.5 graph proven in the Phase 3 Step 1 API test."""
+    return {
+        "3": {"class_type": "KSampler", "inputs": {
+            "seed": int(params.get("seed", random.randint(1, 2**31 - 1))),
+            "steps": int(params.get("steps", 20)),
+            "cfg": float(params.get("cfg", 8.0)),
+            "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
+            "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0],
+            "latent_image": ["5", 0]}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {
+            "width": int(params.get("width", 512)),
+            "height": int(params.get("height", 512)), "batch_size": 1}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": prompt, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": params.get(
+                "negative", "blurry, low quality, deformed, watermark"),
+            "clip": ["4", 1]}},
+        "8": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {
+            "filename_prefix": params.get("filename_prefix", "CreativeOS"),
+            "images": ["8", 0]}},
+    }
+
+
+def comfy_checkpoints(cfg):
+    try:
+        resp = requests.get(
+            f"{cfg['COMFYUI_URL']}/object_info/CheckpointLoaderSimple", timeout=10)
+        resp.raise_for_status()
+        info = resp.json()["CheckpointLoaderSimple"]["input"]["required"]
+        return info["ckpt_name"][0]
+    except Exception:
+        return []
+
+
+def run_image_job(cfg, job):
+    """Send one image job to ComfyUI and wait for its output file."""
+    params = job.get("params") or {}
+    ckpt = job.get("model") or cfg["DEFAULT_CKPT"]
+    workflow = build_image_workflow(job.get("prompt", ""), params, ckpt)
+    resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
+                         json={"prompt": workflow}, timeout=30)
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("node_errors"):
+        raise RuntimeError(f"ComfyUI rejected the workflow: {data['node_errors']}")
+    prompt_id = data["prompt_id"]
+    print(f"[worker] ComfyUI job {prompt_id} started")
+
+    deadline = time.time() + int(params.get("timeout", 600))
+    while time.time() < deadline:
+        time.sleep(2)
+        hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
+                            timeout=15)
+        hist.raise_for_status()
+        entry = hist.json().get(prompt_id)
+        if not entry:
+            continue
+        status = entry.get("status", {})
+        if status.get("status_str") == "error":
+            raise RuntimeError(f"ComfyUI execution error: {status}")
+        if status.get("completed"):
+            images = entry["outputs"]["9"]["images"]
+            return images[0]  # {filename, subfolder, type}
+    raise TimeoutError("ComfyUI did not finish within the job timeout")
+
+
+def comfy_unload(cfg):
+    """Free the GPU after a job so the next model starts clean (6 GB rule)."""
+    try:
+        requests.post(f"{cfg['COMFYUI_URL']}/free",
+                      json={"unload_models": True, "free_memory": True},
+                      timeout=15)
+    except Exception:
+        pass
+
+
+def comfy_view_url(cfg, image):
+    from urllib.parse import urlencode
+    query = urlencode({"filename": image["filename"],
+                       "subfolder": image.get("subfolder", ""),
+                       "type": image.get("type", "output")})
+    return f"{cfg['COMFYUI_URL']}/view?{query}"
+
+
+# ---------------------------------------------------------------- ollama
+
+def ollama_models(cfg):
+    try:
+        resp = requests.get(f"{cfg['OLLAMA_URL']}/api/tags", timeout=10)
+        resp.raise_for_status()
+        return [m["name"] for m in resp.json().get("models", [])]
+    except Exception:
+        return []
+
+
+def ollama_generate(cfg, prompt, model="llama3.2:3b"):
+    resp = requests.post(
+        f"{cfg['OLLAMA_URL']}/api/generate",
+        json={"model": model, "prompt": prompt, "stream": False},
+        timeout=300,
+    )
+    resp.raise_for_status()
+    return resp.json()["response"]
+
+
+# ---------------------------------------------------------------- registry
+
+def sync_model_registry(cfg, sb):
+    """Register the locally installed models in the Supabase `models` table."""
+    prefix = f"local-{sb.user_id[:8]}"
+    rows = []
+    for name in comfy_checkpoints(cfg):
+        rows.append({
+            "id": f"{prefix}-img-{name}", "user_id": sb.user_id,
+            "name": name, "kind": "image", "source": "ComfyUI (local)",
+            "license": "see AI_MODELS.md", "config": {"engine": "comfyui"},
+            "is_active": True, "updated_at": now_iso(),
+        })
+    for name in ollama_models(cfg):
+        rows.append({
+            "id": f"{prefix}-llm-{name}", "user_id": sb.user_id,
+            "name": name, "kind": "llm", "source": "Ollama (local)",
+            "license": "see AI_MODELS.md", "config": {"engine": "ollama"},
+            "is_active": True, "updated_at": now_iso(),
+        })
+    for row in rows:
+        sb.upsert("models", row)
+    print(f"[worker] model registry synced: {len(rows)} local model(s)")
+    return rows
+
+
+# ---------------------------------------------------------------- jobs
+
+def process_job(cfg, sb, job):
+    job_id = job["id"]
+    print(f"[worker] job {job_id} ({job['type']}): {job.get('prompt', '')[:60]}")
+    sb.update_job(job_id, status="running", error=None)
+    gpu = gpu_info()
+    if gpu:
+        print(f"[worker] GPU {gpu['name']}: "
+              f"{gpu['vram_used_mb']}/{gpu['vram_total_mb']} MB VRAM used")
+    try:
+        if job["type"] == "image":
+            image = run_image_job(cfg, job)
+            url = comfy_view_url(cfg, image)
+            sb.insert("assets", {
+                "id": f"asset-{uuid.uuid4().hex[:16]}",
+                "user_id": sb.user_id,
+                "project_id": job.get("project_id"),
+                "job_id": job_id,
+                "kind": "image",
+                "name": image["filename"],
+                "url": url,
+                "metadata": {"engine": "comfyui",
+                             "model": job.get("model") or cfg["DEFAULT_CKPT"],
+                             "prompt": job.get("prompt", "")},
+                "updated_at": now_iso(),
+            })
+            sb.update_job(job_id, status="succeeded", output_url=url)
+            comfy_unload(cfg)
+            print(f"[worker] job {job_id} succeeded -> {image['filename']}")
+        else:
+            # Video / audio / upscale handlers arrive in later phases.
+            # Put the job back so nothing is lost, and say so in the log.
+            sb.update_job(job_id, status="queued")
+            print(f"[worker] job type '{job['type']}' not handled yet — "
+                  "left queued for a later phase")
+            time.sleep(2)
+    except Exception as exc:  # keep the loop alive on any single-job failure
+        message = f"{type(exc).__name__}: {exc}"[:500]
+        print(f"[worker] job {job_id} FAILED: {message}")
+        try:
+            sb.update_job(job_id, status="failed", error=message)
+        except Exception:
+            pass
+        comfy_unload(cfg)
+
+
+def queue_test_job(sb):
+    job_id = f"job-{uuid.uuid4().hex[:16]}"
+    sb.insert("jobs", {
+        "id": job_id, "user_id": sb.user_id, "project_id": None,
+        "type": "image", "status": "queued", "model": "",
+        "prompt": "a friendly robot drinking chai at a Delhi tea stall, "
+                  "monsoon evening, cinematic light, detailed digital painting",
+        "params": {"seed": 42, "steps": 20, "filename_prefix": "CreativeOS_test"},
+        "updated_at": now_iso(),
+    })
+    print(f"[worker] test job queued: {job_id}")
+    return job_id
+
+
+def main():
+    cfg = load_config()
+    gpu = gpu_info()
+    if gpu:
+        print(f"[worker] GPU detected: {gpu['name']} "
+              f"({gpu['vram_total_mb']} MB VRAM)")
+    else:
+        print("[worker] WARNING: nvidia-smi not found — GPU monitoring off")
+    sb = Supabase(cfg)
+    try:
+        sync_model_registry(cfg, sb)
+    except Exception as exc:
+        print(f"[worker] registry sync skipped: {exc}")
+    if "--test-job" in sys.argv:
+        queue_test_job(sb)
+    poll = int(cfg["POLL_SECONDS"])
+    print(f"[worker] watching the jobs queue every {poll}s — Ctrl+C to stop")
+    while True:
+        try:
+            job = sb.next_queued_job()
+            if job:
+                process_job(cfg, sb, job)
+            else:
+                time.sleep(poll)
+        except KeyboardInterrupt:
+            print("\n[worker] stopped")
+            return
+        except Exception as exc:
+            print(f"[worker] loop error: {exc} — retrying in {poll}s")
+            time.sleep(poll)
+
+
+if __name__ == "__main__":
+    main()
