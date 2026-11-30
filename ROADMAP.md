@@ -112,7 +112,7 @@ downloads. Starts with Stable Diffusion 1.5.
   verified). Later iterations: image-to-image, editing,
   background removal, upscaling, variations.
 
-### Phase 5 — AI Video Studio 🔶 Built — PC install + live test remaining
+### Phase 5 — AI Video Studio ✅ Complete (v1, 1 Dec 2026)
 
 Full scope: text-to-video where supported, image-to-video, AI
 animation, model selection, resolution/duration controls,
@@ -133,10 +133,22 @@ Quantized, hardware-compatible models only.
   pass, and a video job inserted via the REST API was claimed
   by the worker and its failure written back cleanly (engines
   are unreachable from the build machine by design).
-- Remaining: install the two custom-node packs + the motion
-  module on the owner's PC and run the live tests — see
-  `ROADMAP_PHASE5_WINDOWS.md`. Later iterations: image-to-video,
-  longer/context-windowed clips, FFmpeg export tools.
+- **PC live test PASSED 1 Dec 2026 (~04:03 IST):** both
+  custom-node packs installed, the motion module downloaded,
+  and the `--test-video` clip (red sports car, neon city)
+  rendered on the RTX 4050, uploaded to cloud storage and
+  played inline in the Studio gallery (2 s, 16 frames @ 8 fps).
+  Debugging notes from that night, all fixed in the worker:
+  this AnimateDiff-Evolved build has no `ADE_AnimateDiffLoader`
+  — the workflow uses `ADE_AnimateDiffLoaderGen1` (the Gen2
+  apply node's M_MODELS output needs the
+  `ADE_UseEvolvedSampling` bridge before a plain KSampler);
+  the motion-module list lives in the loader's `model_name`
+  COMBO field; ComfyUI submit timeout raised to 180 s and
+  history polling now tolerates slow replies mid-render.
+- Later iterations: image-to-video, longer/context-windowed
+  clips, FFmpeg export tools, a clip generated from the web
+  Studio's own Generate button as the final end-user check.
 
 ### Phase 6 — AI UGC Creator ⬜ Not started
 
