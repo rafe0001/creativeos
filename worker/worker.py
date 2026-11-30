@@ -95,7 +95,11 @@ class Supabase:
             json={"email": self.email, "password": self.password},
             timeout=30,
         )
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            raise SystemExit(
+                f"Sign-in failed ({resp.status_code}): {resp.text.strip()} — "
+                "check WORKER_EMAIL / WORKER_PASSWORD in worker/.env"
+            )
         data = resp.json()
         self.token = data["access_token"]
         self.user_id = data["user"]["id"]
