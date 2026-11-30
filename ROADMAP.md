@@ -1,0 +1,155 @@
+# CreativeOS — Master Roadmap
+
+CreativeOS is being built into a complete, **free-AI** creative platform:
+image generation, video generation, AI UGC, AI influencers, marketing
+automation, AI agents and workflow automation — running on open-source
+models on the owner's own PC, with **no paid AI APIs or subscriptions**.
+
+**End goal:** a website with free AI that builds videos for the owner's
+YouTube channel (Jason Wasted) — plus the image, UGC, influencer and
+marketing studios around it.
+
+**Live site:** https://creativeos-topaz.vercel.app/
+**Repo:** https://github.com/rafe0001/creativeos
+
+## Hardware target
+
+| | |
+|---|---|
+| GPU | NVIDIA RTX 4050, **6 GB VRAM** |
+| RAM | 16 GB |
+| Storage | 512 GB SSD |
+| OS | Windows 11 |
+| Dev | VS Code, local development |
+
+Rules that follow from this hardware:
+
+- Optimise everything for **limited GPU memory**: quantized models,
+  FP16 where supported, low-VRAM workflows, CPU offloading, and model
+  unloading between jobs.
+- Do **not** assume large AI video models can run efficiently here.
+- Start from Stable Diffusion 1.5; SDXL is experimental only.
+- Every model's license must be verified before it is used.
+
+## Roadmap phases
+
+### Phase 1 — Project Foundation ✅ Complete
+
+Next.js + TypeScript + Tailwind CSS + shadcn/ui, dark-mode responsive
+dashboard, sidebar navigation, reusable components, module navigation,
+GitHub repository.
+
+### Phase 2 — Authentication and Database ✅ Complete
+
+Supabase Auth (register, login, logout, password recovery), user
+profiles, PostgreSQL with Row Level Security and per-user permissions,
+and the platform tables: **projects, jobs, assets, models, workflows**
+(plus events, project sharing and project tasks — see the mapping
+table below). Complete once `supabase-roadmap-phase2.sql` has been run
+in the Supabase SQL editor.
+
+### Phase 3 — Local AI Infrastructure ⬜ Not started
+
+ComfyUI install and configuration, Ollama integration, FastAPI
+backend, RTX 4050 GPU detection, AI model registry, local worker,
+generation queue, model loading/unloading, GPU memory monitoring,
+generation status tracking.
+
+### Phase 4 — AI Image Studio ⬜ Not started
+
+Text-to-image, image-to-image, editing, prompt enhancement, background
+removal, upscaling, variations, resolution/aspect controls, generation
+history, asset management, downloads. Starts with Stable Diffusion 1.5.
+
+### Phase 5 — AI Video Studio ⬜ Not started
+
+Text-to-video where supported, image-to-video, AI animation, model
+selection, resolution/duration controls, low-VRAM generation,
+background jobs with progress, video preview, FFmpeg processing and
+export, generation history. Quantized, hardware-compatible models only.
+
+### Phase 6 — AI UGC Creator ⬜ Not started
+
+Product image + description in; AI ad script (Hindi, English,
+Hinglish), AI presenter, text-to-speech, talking avatar, lip-sync,
+subtitles, product demo scenes, vertical ad export out.
+
+### Phase 7 — AI Influencer Studio ⬜ Not started
+
+AI character creation, reference library, character consistency,
+portraits, fashion photography, social content, talking characters,
+influencer profiles, exports.
+
+### Phase 8 — AI Marketing Studio ⬜ Not started
+
+Product URL/image input, product info extraction, ad concepts and
+scripts, product creatives, presenter + video + voiceover generation,
+ad templates, campaign export.
+
+### Phase 9 — AI Agent Assistant ⬜ Not started
+
+Ollama-powered conversational assistant: prompt enhancement, model
+recommendations, task and workflow planning, creative tool integration,
+authorized tool execution with status and error handling. The
+assistant must verify results before claiming success.
+
+### Phase 10 — Visual Nodes Builder ⬜ Not started
+
+React Flow drag-and-drop builder: text/image/video input nodes, AI
+image and video generation nodes, voice and editing nodes, export
+nodes, connections, validation, execution, save/reuse, history.
+
+### Phase 11 — Audio and Photo Studio ⬜ Not started
+
+Audio: TTS, speech-to-text, voice selection, processing, voiceovers,
+sync. Photo: resize, crop, background removal, colour adjustment,
+enhancement, format conversion.
+
+### Phase 12 — Cloud Deployment ⬜ Not started
+
+Vercel + Supabase in the cloud, connected to the local worker. The
+local worker initiates **authenticated outbound connections only** —
+ComfyUI and private backend ports are never exposed publicly. Cloud
+job queue, asset storage, output sync, remote generation requests,
+job status sync.
+
+### Phase 13 — Testing and Optimization ⬜ Not started
+
+Frontend, backend, auth, database-permission, image/video generation,
+assistant, upload, worker-reliability, GPU-memory, performance,
+security and error-recovery testing.
+
+### Phase 14 — Advanced Features and Expansion ⬜ Not started
+
+Multiple GPU workers, optional external GPU providers, creator
+marketplace, team collaboration, advanced workflow templates, usage
+analytics, optional subscriptions/billing, advanced automation,
+community features, more model integrations.
+
+## How the project's own phases map to this roadmap
+
+CreativeOS was already at "Phase 6" in its own numbering when this
+roadmap was adopted. Nothing was rebuilt — the finished work counts
+toward the roadmap like this:
+
+| Project phase (own numbering) | What it delivered | Counts toward |
+|---|---|---|
+| Phase 1 | Next.js dashboard, 5 routes, dark mode | Roadmap Phase 1 |
+| Phase 2 | All 5 pages functional (projects, calendar, analytics, settings) | Roadmap Phase 1 |
+| Phase 3 | GitHub backup + Vercel live deploy + auto-deploy | Roadmap Phase 1 |
+| Phase 4 | Supabase accounts + cloud sync (profiles, projects, events, RLS) | Roadmap Phase 2 |
+| Phase 5 | Collaboration — share projects by email, editor/viewer roles | Roadmap Phase 2 |
+| Phase 6 | Pro features — project task checklists, due-date flags, forgot-password flow | Roadmap Phase 2 |
+| Roadmap Phase 2 close-out | jobs / assets / models / workflows tables (`supabase-roadmap-phase2.sql`) + ROADMAP.md, ARCHITECTURE.md, DATABASE_SCHEMA.md | Roadmap Phase 2 |
+
+## Development rules
+
+1. Complete phases sequentially; never skip testing.
+2. Do not rebuild working features; preserve existing functionality.
+3. No fake AI outputs, and no placeholder features presented as complete.
+4. Every button must do what it says.
+5. Modular architecture; optimise for the RTX 4050 6 GB.
+6. No required paid AI APIs; verify model licenses.
+7. Secure API keys and user data.
+8. Update this ROADMAP.md after every completed phase.
+9. Never claim a phase is done without testing it.
