@@ -157,6 +157,38 @@ class Supabase:
             headers={"Prefer": "resolution=merge-duplicates,return=representation"},
         )
 
+    def get(self, table, params):
+        return self.request("GET", table, params=params)
+
+    def patch(self, table, row_id, **fields):
+        fields["updated_at"] = now_iso()
+        return self.request(
+            "PATCH", table, params={"id": f"eq.{row_id}"}, json=fields,
+        )
+
+    def upload_public(self, object_path, data, content_type="image/png"):
+        """Upload bytes to the public `assets` storage bucket and
+        return the public URL. The first path segment is the
+        caller's user id (enforced by the bucket's RLS policies).
+        No x-upsert: the upsert flow needs a SELECT policy the
+        bucket deliberately does not grant — object paths are
+        unique per job, and an "already exists" reply is treated
+        as success so re-runs stay harmless."""
+        resp = requests.post(
+            f"{self.url}/storage/v1/object/assets/{object_path}",
+            headers={"apikey": self.key,
+                     "Authorization": f"Bearer {self.token}",
+                     "Content-Type": content_type},
+            data=data, timeout=120,
+        )
+        if resp.status_code == 200:
+            pass
+        elif '"Duplicate"' in resp.text or '"statusCode":"409"' in resp.text:
+            pass  # this exact object is already uploaded
+        else:
+            resp.raise_for_status()
+        return f"{self.url}/storage/v1/object/public/assets/{object_path}"
+
 
 # ---------------------------------------------------------------- gpu
 
@@ -356,7 +388,22 @@ def process_job(cfg, sb, job):
                 job = dict(job)
                 job["prompt"] = enhance_prompt(cfg, original_prompt)
             image = run_image_job(cfg, job)
-            url = comfy_view_url(cfg, image)
+            local_url = comfy_view_url(cfg, image)
+            url = local_url
+            try:
+                # Serve the picture from cloud storage, not from
+                # ComfyUI's /view: the website is on https and
+                # ComfyUI refuses cross-site image loads (403), so
+                # localhost URLs never render in the gallery.
+                img_resp = requests.get(local_url, timeout=60)
+                img_resp.raise_for_status()
+                url = sb.upload_public(
+                    f"{sb.user_id}/{job_id}-{image['filename']}",
+                    img_resp.content)
+                print("[worker] image uploaded to cloud storage")
+            except Exception as exc:
+                print(f"[worker] cloud upload failed ({exc}) — "
+                      "falling back to the local ComfyUI URL")
             sb.insert("assets", {
                 "id": f"asset-{uuid.uuid4().hex[:16]}",
                 "user_id": sb.user_id,
@@ -368,7 +415,8 @@ def process_job(cfg, sb, job):
                 "metadata": {"engine": "comfyui",
                              "model": job.get("model") or cfg["DEFAULT_CKPT"],
                              "prompt": job.get("prompt", ""),
-                             "original_prompt": original_prompt},
+                             "original_prompt": original_prompt,
+                             "local_url": local_url},
                 "updated_at": now_iso(),
             })
             sb.update_job(job_id, status="succeeded", output_url=url)
@@ -389,6 +437,35 @@ def process_job(cfg, sb, job):
         except Exception:
             pass
         comfy_unload(cfg)
+
+
+def backfill_assets(cfg, sb):
+    """One-time repair: assets created before cloud storage still
+    point at ComfyUI localhost URLs, which browsers refuse to load
+    from the https website. Fetch each file from ComfyUI (a
+    server-side request — no browser headers, so no 403), upload
+    it to the bucket, and rewrite the asset + job URLs."""
+    rows = sb.get("assets", {
+        "url": "like.%127.0.0.1%", "select": "id,job_id,name,url",
+        "order": "created_at.asc",
+    }) or []
+    if not rows:
+        print("[worker] backfill: no local-URL assets found")
+        return
+    for row in rows:
+        try:
+            resp = requests.get(row["url"], timeout=60)
+            resp.raise_for_status()
+            public = sb.upload_public(
+                f"{sb.user_id}/{row.get('job_id') or row['id']}-{row['name']}",
+                resp.content)
+            sb.patch("assets", row["id"], url=public)
+            if row.get("job_id"):
+                sb.update_job(row["job_id"], output_url=public)
+            print(f"[worker] backfill: {row['name']} -> cloud storage")
+        except Exception as exc:
+            print(f"[worker] backfill FAILED for {row['name']}: {exc}")
+    print(f"[worker] backfill done: {len(rows)} asset(s) processed")
 
 
 def queue_test_job(sb):
@@ -418,6 +495,9 @@ def main():
         sync_model_registry(cfg, sb)
     except Exception as exc:
         print(f"[worker] registry sync skipped: {exc}")
+    if "--backfill" in sys.argv:
+        backfill_assets(cfg, sb)
+        return
     if "--test-job" in sys.argv:
         queue_test_job(sb)
     poll = int(cfg["POLL_SECONDS"])

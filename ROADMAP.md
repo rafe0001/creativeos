@@ -95,9 +95,15 @@ downloads. Starts with Stable Diffusion 1.5.
   route present); a Studio-shaped job inserted through the REST
   API was claimed by the worker, exercised the enhancement
   fallback, and its failure was written back correctly.
-- Result images are served by ComfyUI on the owner's PC
-  (localhost URLs), so the gallery displays in the PC's browser;
-  cloud asset storage arrives in Phase 12.
+- Result images: the first PC test exposed a real bug — asset
+  URLs pointed at ComfyUI's `/view` (localhost), which refuses
+  cross-site loads from the https site (403), so the gallery
+  showed empty boxes. Fixed the same night by pulling the
+  storage core of Phase 12 forward: a public Supabase Storage
+  bucket `assets` (owner-folder RLS), the worker uploads each
+  finished PNG and stores the public URL, and a `--backfill`
+  pass repairs the pre-fix assets. Upload path, public fetch
+  and duplicate-safety all verified against the live bucket.
 - Remaining for v1: the live test on the owner's PC — see
   `ROADMAP_PHASE4_WINDOWS.md`. Later iterations: image-to-image,
   editing, background removal, upscaling, variations.

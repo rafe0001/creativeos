@@ -165,8 +165,8 @@ export default function StudioPage() {
         <CardHeader>
           <CardTitle>Gallery</CardTitle>
           <CardDescription>
-            Your generated images. They are served by ComfyUI on your PC, so they display when it is
-            running, in this machine&apos;s browser.
+            Your generated images, stored in your cloud gallery — they display on any device,
+            phone included.
           </CardDescription>
         </CardHeader>
         <CardContent>

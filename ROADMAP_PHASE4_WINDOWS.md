@@ -22,6 +22,23 @@ git pull
 You should see `src/app/studio/page.tsx` and `worker/worker.py`
 in the list of updated files.
 
+## Step 1b — Repair the two existing pictures (one time)
+
+The first images (the robot and Dr Doom) were saved with
+localhost addresses, which browsers refuse to load from the
+https website — that's why the gallery showed empty boxes.
+The worker now uploads every picture to cloud storage instead.
+Fix the old two once, with ComfyUI running (Step 2) — order
+doesn't matter, the command just needs ComfyUI up:
+
+```
+worker\venv\Scripts\python.exe worker\worker.py --backfill
+```
+
+It prints one `backfill: ... -> cloud storage` line per image
+and exits by itself. Refresh the Studio page afterwards —
+both pictures appear, on your phone too.
+
 ## Step 2 — Window 1: start ComfyUI
 
 ```
