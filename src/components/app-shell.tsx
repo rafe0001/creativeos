@@ -2,12 +2,13 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, Sparkles, Search, Bell } from "lucide-react";
+import { Menu, X, Sparkles, Search, Bell, LogOut } from "lucide-react";
 import { NAV_ITEMS } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { useData } from "@/components/data-provider";
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -32,14 +33,23 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const pathname = usePathname();
+  const { userEmail, signOut, displayName } = useData();
+  if (pathname.startsWith("/login") || pathname.startsWith("/signup")) {
+    return <>{children}</>;
+  }
   const current = NAV_ITEMS.find(i => i.href === pathname)?.label ?? "Dashboard";
+  const initials = (displayName || "C").split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase();
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r bg-card md:flex md:flex-col">
         <div className="flex h-16 items-center gap-2 border-b px-6 font-bold text-lg"><Sparkles className="h-5 w-5" /> CreativeOS</div>
         <div className="flex-1 p-4"><NavLinks /></div>
-        <div className="border-t p-4 text-xs text-muted-foreground">Phase 1 — Foundation<br/>Next.js • Tailwind • shadcn/ui</div>
+        <div className="border-t p-4 space-y-2">
+          {userEmail && <p className="text-xs text-muted-foreground break-all">{userEmail}</p>}
+          <Button variant="outline" size="sm" className="w-full" onClick={signOut}><LogOut className="h-4 w-4 mr-2" /> Sign out</Button>
+          <p className="text-xs text-muted-foreground">Phase 4 — Cloud sync<br/>Next.js • Supabase • Vercel</p>
+        </div>
       </aside>
 
       {/* Mobile drawer */}
@@ -62,7 +72,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="hidden sm:flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm text-muted-foreground"><Search className="h-4 w-4"/> Search…</div>
             <Button variant="ghost" size="icon" aria-label="Notifications"><Bell className="h-5 w-5"/></Button>
             <ThemeToggle />
-            <Avatar className="h-8 w-8"><AvatarFallback>RA</AvatarFallback></Avatar>
+            <Avatar className="h-8 w-8"><AvatarFallback>{initials}</AvatarFallback></Avatar>
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>

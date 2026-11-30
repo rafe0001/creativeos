@@ -18,7 +18,7 @@ Built by **Rafe Ajaz**.
 - Next.js 16 (App Router, Turbopack) + TypeScript
 - Tailwind CSS v4
 - shadcn/ui + lucide-react + next-themes
-- Data (Phase 2): browser localStorage — no account or backend yet
+- Accounts & data (Phase 4): Supabase (Postgres + Auth) with row-level security — data syncs across devices
 
 ## Run locally
 ```bash
@@ -37,3 +37,10 @@ npm run start
 - **Phase 1** — foundation: Next.js + TypeScript + Tailwind + shadcn/ui, dark dashboard, functional navigation (5 routes)
 - **Phase 2** — all pages functional with on-device saved data
 - **Phase 3** — GitHub backup + live deploy (Vercel)
+- **Phase 4** — user accounts (email + password), cloud database, cross-device sync
+
+## Supabase setup (Phase 4)
+1. Create a free project at supabase.com
+2. Run `supabase-schema.sql` (repo root) in the Supabase SQL Editor
+3. Copy `.env.example` to `.env.local` and fill in your Project URL + publishable key
+4. Add the same two variables in Vercel → Project → Settings → Environment Variables
