@@ -289,10 +289,13 @@ def run_video_job(cfg, job):
     workflow = build_video_workflow(job.get("prompt", ""), params, ckpt)
     resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
                          json={"prompt": workflow}, timeout=180)
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
     if data.get("node_errors"):
         raise RuntimeError(f"ComfyUI rejected the workflow: {data['node_errors']}")
+    resp.raise_for_status()
     prompt_id = data["prompt_id"]
     print(f"[worker] ComfyUI video job {prompt_id} started")
 
@@ -356,10 +359,13 @@ def run_image_job(cfg, job):
     workflow = build_image_workflow(job.get("prompt", ""), params, ckpt)
     resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
                          json={"prompt": workflow}, timeout=180)
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
     if data.get("node_errors"):
         raise RuntimeError(f"ComfyUI rejected the workflow: {data['node_errors']}")
+    resp.raise_for_status()
     prompt_id = data["prompt_id"]
     print(f"[worker] ComfyUI job {prompt_id} started")
 
