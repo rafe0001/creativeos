@@ -51,21 +51,24 @@ $$;
 -- Projects: visible to owner + invited members; editable by owner +
 -- editors; deletable by the owner only. (Replaces the Phase 4
 -- own-only select/update/delete policies; insert stays owner-only.)
+-- The direct "auth.uid() = user_id" branch matters: a policy that only
+-- calls project_role() cannot see a row inserted by the very statement
+-- being checked, so owner inserts with RETURNING would be rejected.
 drop policy if exists "projects select own" on public.projects;
 drop policy if exists "projects select shared" on public.projects;
 create policy "projects select shared" on public.projects
-  for select using (public.project_role(id) is not null);
+  for select using (auth.uid() = user_id or public.project_role(id) is not null);
 
 drop policy if exists "projects update own" on public.projects;
 drop policy if exists "projects update shared" on public.projects;
 create policy "projects update shared" on public.projects
-  for update using (public.project_role(id) in ('owner', 'editor'))
-  with check (public.project_role(id) in ('owner', 'editor'));
+  for update using (auth.uid() = user_id or public.project_role(id) in ('owner', 'editor'))
+  with check (auth.uid() = user_id or public.project_role(id) in ('owner', 'editor'));
 
 drop policy if exists "projects delete own" on public.projects;
 drop policy if exists "projects delete shared" on public.projects;
 create policy "projects delete shared" on public.projects
-  for delete using (public.project_role(id) = 'owner');
+  for delete using (auth.uid() = user_id or public.project_role(id) = 'owner');
 
 -- Memberships: anyone with a role on the project can see its member
 -- list; only the owner can invite or change roles; the owner or the
