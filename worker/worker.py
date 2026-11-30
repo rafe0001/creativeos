@@ -272,7 +272,7 @@ def build_video_workflow(prompt, params, ckpt):
             "batch_size": frames}},
         "6": {"class_type": "KSampler", "inputs": {
             "seed": int(params.get("seed", random.randint(1, 2**31 - 1))),
-            "steps": int(params.get("steps", 20)),
+            "steps": int(params.get("steps", 25)),
             "cfg": float(params.get("cfg", 8.0)),
             "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
             "model": ["2", 0], "positive": ["3", 0], "negative": ["4", 0],
@@ -293,6 +293,13 @@ def run_video_job(cfg, job):
     """Send one video job to ComfyUI and wait for the combined file."""
     params = job.get("params") or {}
     ckpt = job.get("model") or cfg["DEFAULT_CKPT"]
+    if not job.get("model"):
+        # Polish pass: DreamShaper 8 draws far better frames than the
+        # stock SD 1.5 checkpoint — prefer it for video when installed.
+        for name in comfy_checkpoints(cfg):
+            if "dreamshaper" in name.lower():
+                ckpt = name
+                break
     workflow = build_video_workflow(job.get("prompt", ""), params, ckpt)
     resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
                          json={"prompt": workflow}, timeout=180)
