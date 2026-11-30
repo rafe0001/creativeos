@@ -247,39 +247,40 @@ def build_video_workflow(prompt, params, ckpt):
     motion module generates a batch of frames; VideoHelperSuite
     combines them into an MP4. Short clips only — 6 GB VRAM."""
     frames = int(params.get("frames", 16))
-    # Gen2 AnimateDiff-Evolved splits the old single loader into two
-    # nodes: ADE_LoadAnimateDiffModel loads the motion module on its
-    # own, ADE_ApplyAnimateDiffModel patches it into the checkpoint's
-    # model. Verified against the live object_info on the user's PC
-    # (2026-12-01): ADE_AnimateDiffLoader does not exist there.
+    # Node names verified against the live object_info dump from the
+    # user's PC (2026-12-01): this AnimateDiff-Evolved build has no
+    # ADE_AnimateDiffLoader. Its Gen2 apply node outputs M_MODELS,
+    # which a plain KSampler cannot consume (it needs the
+    # ADE_UseEvolvedSampling bridge). ADE_AnimateDiffLoaderGen1 is
+    # the all-in-one loader that takes MODEL + model_name +
+    # beta_schedule and returns a plain MODEL — used here.
     return {
         "1": {"class_type": "CheckpointLoaderSimple",
               "inputs": {"ckpt_name": ckpt}},
-        "2": {"class_type": "ADE_LoadAnimateDiffModel", "inputs": {
-            "model_name": MOTION_MODULE}},
-        "3": {"class_type": "ADE_ApplyAnimateDiffModel", "inputs": {
-            "model": ["1", 0], "motion_model": ["2", 0]}},
-        "4": {"class_type": "CLIPTextEncode", "inputs": {
+        "2": {"class_type": "ADE_AnimateDiffLoaderGen1", "inputs": {
+            "model": ["1", 0], "model_name": MOTION_MODULE,
+            "beta_schedule": "sqrt_linear (AnimateDiff)"}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {
             "text": prompt, "clip": ["1", 1]}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {
+        "4": {"class_type": "CLIPTextEncode", "inputs": {
             "text": params.get(
                 "negative", "blurry, low quality, deformed, watermark"),
             "clip": ["1", 1]}},
-        "6": {"class_type": "EmptyLatentImage", "inputs": {
+        "5": {"class_type": "EmptyLatentImage", "inputs": {
             "width": int(params.get("width", 512)),
             "height": int(params.get("height", 512)),
             "batch_size": frames}},
-        "7": {"class_type": "KSampler", "inputs": {
+        "6": {"class_type": "KSampler", "inputs": {
             "seed": int(params.get("seed", random.randint(1, 2**31 - 1))),
             "steps": int(params.get("steps", 20)),
             "cfg": float(params.get("cfg", 8.0)),
             "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
-            "model": ["3", 0], "positive": ["4", 0], "negative": ["5", 0],
-            "latent_image": ["6", 0]}},
-        "8": {"class_type": "VAEDecode", "inputs": {
-            "samples": ["7", 0], "vae": ["1", 2]}},
-        "9": {"class_type": "VHS_VideoCombine", "inputs": {
-            "images": ["8", 0],
+            "model": ["2", 0], "positive": ["3", 0], "negative": ["4", 0],
+            "latent_image": ["5", 0]}},
+        "7": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["6", 0], "vae": ["1", 2]}},
+        "8": {"class_type": "VHS_VideoCombine", "inputs": {
+            "images": ["7", 0],
             "frame_rate": int(params.get("fps", 8)),
             "loop_count": 0,
             "filename_prefix": params.get("filename_prefix", "video"),
@@ -321,7 +322,7 @@ def run_video_job(cfg, job):
         if status.get("status_str") == "error":
             raise RuntimeError(f"ComfyUI execution error: {status}")
         if status.get("completed"):
-            return entry["outputs"]["9"]["gifs"][0]
+            return entry["outputs"]["8"]["gifs"][0]
     raise TimeoutError("ComfyUI did not finish within the job timeout")
 
 
@@ -341,7 +342,8 @@ def comfy_motion_modules(cfg):
     # The Gen2 node verified on the user's PC (2026-12-01) is
     # ADE_LoadAnimateDiffModel with a COMBO field named "model_name";
     # older nodes used a "motion_module" field. Accept either shape.
-    candidates = (("ADE_LoadAnimateDiffModel", "model_name"),
+    candidates = (("ADE_AnimateDiffLoaderGen1", "model_name"),
+                  ("ADE_LoadAnimateDiffModel", "model_name"),
                   ("ADE_AnimateDiffLoader", "motion_module"),
                   ("ADE_AnimateDiffLoaderWithSettings", "motion_module"))
     for cls, field in candidates:
