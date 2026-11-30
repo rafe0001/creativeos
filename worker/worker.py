@@ -239,6 +239,80 @@ def build_image_workflow(prompt, params, ckpt):
     }
 
 
+MOTION_MODULE = "mm_sd_v15_v2.ckpt"
+
+
+def build_video_workflow(prompt, params, ckpt):
+    """AnimateDiff (Evolved) text-to-video: SD 1.5 + the v15 v2
+    motion module generates a batch of frames; VideoHelperSuite
+    combines them into an MP4. Short clips only — 6 GB VRAM."""
+    frames = int(params.get("frames", 16))
+    return {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": ckpt}},
+        "2": {"class_type": "ADE_AnimateDiffLoader", "inputs": {
+            "model": ["1", 0], "motion_module": MOTION_MODULE,
+            "beta_schedule": "sqrt_linear (AnimateDiff)"}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": prompt, "clip": ["1", 1]}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": params.get(
+                "negative", "blurry, low quality, deformed, watermark"),
+            "clip": ["1", 1]}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {
+            "width": int(params.get("width", 512)),
+            "height": int(params.get("height", 512)),
+            "batch_size": frames}},
+        "6": {"class_type": "KSampler", "inputs": {
+            "seed": int(params.get("seed", random.randint(1, 2**31 - 1))),
+            "steps": int(params.get("steps", 20)),
+            "cfg": float(params.get("cfg", 8.0)),
+            "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
+            "model": ["2", 0], "positive": ["3", 0], "negative": ["4", 0],
+            "latent_image": ["5", 0]}},
+        "7": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["6", 0], "vae": ["1", 2]}},
+        "8": {"class_type": "VHS_VideoCombine", "inputs": {
+            "images": ["7", 0],
+            "frame_rate": int(params.get("fps", 8)),
+            "loop_count": 0,
+            "filename_prefix": params.get("filename_prefix", "video"),
+            "format": "video/h264-mp4", "pingpong": False,
+            "save_output": True}},
+    }
+
+
+def run_video_job(cfg, job):
+    """Send one video job to ComfyUI and wait for the combined file."""
+    params = job.get("params") or {}
+    ckpt = job.get("model") or cfg["DEFAULT_CKPT"]
+    workflow = build_video_workflow(job.get("prompt", ""), params, ckpt)
+    resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
+                         json={"prompt": workflow}, timeout=30)
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("node_errors"):
+        raise RuntimeError(f"ComfyUI rejected the workflow: {data['node_errors']}")
+    prompt_id = data["prompt_id"]
+    print(f"[worker] ComfyUI video job {prompt_id} started")
+
+    deadline = time.time() + int(params.get("timeout", 900))
+    while time.time() < deadline:
+        time.sleep(3)
+        hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
+                            timeout=15)
+        hist.raise_for_status()
+        entry = hist.json().get(prompt_id)
+        if not entry:
+            continue
+        status = entry.get("status", {})
+        if status.get("status_str") == "error":
+            raise RuntimeError(f"ComfyUI execution error: {status}")
+        if status.get("completed"):
+            return entry["outputs"]["8"]["gifs"][0]
+    raise TimeoutError("ComfyUI did not finish within the job timeout")
+
+
 def comfy_checkpoints(cfg):
     try:
         resp = requests.get(
@@ -246,6 +320,17 @@ def comfy_checkpoints(cfg):
         resp.raise_for_status()
         info = resp.json()["CheckpointLoaderSimple"]["input"]["required"]
         return info["ckpt_name"][0]
+    except Exception:
+        return []
+
+
+def comfy_motion_modules(cfg):
+    try:
+        resp = requests.get(
+            f"{cfg['COMFYUI_URL']}/object_info/ADE_AnimateDiffLoader", timeout=10)
+        resp.raise_for_status()
+        info = resp.json()["ADE_AnimateDiffLoader"]["input"]["required"]
+        return info["motion_module"][0]
     except Exception:
         return []
 
@@ -364,6 +449,13 @@ def sync_model_registry(cfg, sb):
             "license": "see AI_MODELS.md", "config": {"engine": "ollama"},
             "is_active": True, "updated_at": now_iso(),
         })
+    for name in comfy_motion_modules(cfg):
+        rows.append({
+            "id": f"{prefix}-vid-{name}", "user_id": sb.user_id,
+            "name": name, "kind": "video", "source": "AnimateDiff (local)",
+            "license": "see AI_MODELS.md", "config": {"engine": "animatediff"},
+            "is_active": True, "updated_at": now_iso(),
+        })
     for row in rows:
         sb.upsert("models", row)
     print(f"[worker] model registry synced: {len(rows)} local model(s)")
@@ -422,8 +514,48 @@ def process_job(cfg, sb, job):
             sb.update_job(job_id, status="succeeded", output_url=url)
             comfy_unload(cfg)
             print(f"[worker] job {job_id} succeeded -> {image['filename']}")
+        elif job["type"] == "video":
+            params = job.get("params") or {}
+            original_prompt = job.get("prompt", "")
+            if params.get("enhance"):
+                job = dict(job)
+                job["prompt"] = enhance_prompt(cfg, original_prompt)
+            video = run_video_job(cfg, job)
+            local_url = comfy_view_url(cfg, video)
+            url = local_url
+            try:
+                vid_resp = requests.get(local_url, timeout=300)
+                vid_resp.raise_for_status()
+                url = sb.upload_public(
+                    f"{sb.user_id}/{job_id}-{video['filename']}",
+                    vid_resp.content, content_type="video/mp4")
+                print("[worker] video uploaded to cloud storage")
+            except Exception as exc:
+                print(f"[worker] cloud upload failed ({exc}) — "
+                      "falling back to the local ComfyUI URL")
+            sb.insert("assets", {
+                "id": f"asset-{uuid.uuid4().hex[:16]}",
+                "user_id": sb.user_id,
+                "project_id": job.get("project_id"),
+                "job_id": job_id,
+                "kind": "video",
+                "name": video["filename"],
+                "url": url,
+                "metadata": {"engine": "animatediff",
+                             "model": job.get("model") or cfg["DEFAULT_CKPT"],
+                             "motion_module": MOTION_MODULE,
+                             "prompt": job.get("prompt", ""),
+                             "original_prompt": original_prompt,
+                             "frames": int(params.get("frames", 16)),
+                             "fps": int(params.get("fps", 8)),
+                             "local_url": local_url},
+                "updated_at": now_iso(),
+            })
+            sb.update_job(job_id, status="succeeded", output_url=url)
+            comfy_unload(cfg)
+            print(f"[worker] job {job_id} succeeded -> {video['filename']}")
         else:
-            # Video / audio / upscale handlers arrive in later phases.
+            # Audio / upscale handlers arrive in later phases.
             # Put the job back so nothing is lost, and say so in the log.
             sb.update_job(job_id, status="queued")
             print(f"[worker] job type '{job['type']}' not handled yet — "
@@ -468,6 +600,21 @@ def backfill_assets(cfg, sb):
     print(f"[worker] backfill done: {len(rows)} asset(s) processed")
 
 
+def queue_test_video_job(sb):
+    job_id = f"job-{uuid.uuid4().hex[:16]}"
+    sb.insert("jobs", {
+        "id": job_id, "user_id": sb.user_id, "project_id": None,
+        "type": "video", "status": "queued", "model": "",
+        "prompt": "a red sports car driving through a neon city street "
+                  "at night, rain reflections, cinematic motion",
+        "params": {"seed": 42, "steps": 20, "frames": 16, "fps": 8,
+                   "filename_prefix": "CreativeOS_videotest"},
+        "updated_at": now_iso(),
+    })
+    print(f"[worker] test video job queued: {job_id}")
+    return job_id
+
+
 def queue_test_job(sb):
     job_id = f"job-{uuid.uuid4().hex[:16]}"
     sb.insert("jobs", {
@@ -500,6 +647,8 @@ def main():
         return
     if "--test-job" in sys.argv:
         queue_test_job(sb)
+    if "--test-video" in sys.argv:
+        queue_test_video_job(sb)
     poll = int(cfg["POLL_SECONDS"])
     print(f"[worker] watching the jobs queue every {poll}s — Ctrl+C to stop")
     while True:

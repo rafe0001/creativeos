@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink } from "lucide-react";
+import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink, Film, Image as ImageIcon } from "lucide-react";
 import { useData } from "@/components/data-provider";
 import { GenJob } from "@/lib/data";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +29,9 @@ function StatusChip({ status }: { status: GenJob["status"] }) {
 }
 
 export default function StudioPage() {
-  const { jobs, assets, createImageJob, refreshStudio } = useData();
+  const { jobs, assets, createImageJob, createVideoJob, refreshStudio } = useData();
+  const [mode, setMode] = React.useState<"image" | "video">("image");
+  const [frames, setFrames] = React.useState(16);
   const [prompt, setPrompt] = React.useState("");
   const [negative, setNegative] = React.useState("");
   const [sizeId, setSizeId] = React.useState<(typeof SIZES)[number]["id"]>("512x512");
@@ -49,7 +51,7 @@ export default function StudioPage() {
     return () => clearInterval(t);
   }, []);
 
-  const images = assets.filter(a => a.kind === "image");
+  const media = assets.filter(a => a.kind === "image" || a.kind === "video");
   const hasQueued = jobs.some(j => j.status === "queued");
 
   const generate = async () => {
@@ -58,10 +60,13 @@ export default function StudioPage() {
     const seedNum = seed.trim() === "" ? undefined : Number(seed.trim());
     if (seedNum !== undefined && !Number.isFinite(seedNum)) { setError("Seed must be a number (or left blank)."); return; }
     setBusy(true);
-    const err = await createImageJob({
+    const base = {
       prompt, negative, width: size.width, height: size.height,
       steps, seed: seedNum, enhance,
-    });
+    };
+    const err = mode === "video"
+      ? await createVideoJob({ ...base, frames, fps: 8 })
+      : await createImageJob(base);
     setBusy(false);
     if (err) setError(err);
   };
@@ -70,8 +75,8 @@ export default function StudioPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold flex items-center gap-2"><WandSparkles className="h-5 w-5" /> AI Image Studio</h2>
-          <p className="text-sm text-muted-foreground mt-1">Describe an image — your PC&apos;s GPU paints it. Free, local, unlimited.</p>
+          <h2 className="text-xl font-semibold flex items-center gap-2"><WandSparkles className="h-5 w-5" /> AI Studio</h2>
+          <p className="text-sm text-muted-foreground mt-1">Describe an image or a short video — your PC&apos;s GPU creates it. Free, local, unlimited.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void refreshStudio()}><RefreshCw className="h-4 w-4 mr-2" /> Refresh</Button>
       </div>
@@ -80,14 +85,35 @@ export default function StudioPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Create</CardTitle>
-            <CardDescription>Jobs run on your laptop&apos;s worker (ComfyUI + SD 1.5).</CardDescription>
+            <CardDescription>Jobs run on your laptop&apos;s worker (ComfyUI + SD 1.5 + AnimateDiff).</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="What to create">
+              <Button type="button" variant={mode === "image" ? "default" : "outline"} onClick={() => setMode("image")}>
+                <ImageIcon className="h-4 w-4 mr-2" /> Image
+              </Button>
+              <Button type="button" variant={mode === "video" ? "default" : "outline"} onClick={() => setMode("video")}>
+                <Film className="h-4 w-4 mr-2" /> Video
+              </Button>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="prompt">Prompt</Label>
               <Textarea id="prompt" rows={3} value={prompt} onChange={e => setPrompt(e.target.value)}
-                placeholder="a lighthouse on a cliff at sunset, waves crashing, dramatic sky" />
+                placeholder={mode === "video"
+                  ? "a red sports car driving through a neon city at night, rain reflections"
+                  : "a lighthouse on a cliff at sunset, waves crashing, dramatic sky"} />
             </div>
+            {mode === "video" && (
+              <div className="space-y-2">
+                <Label htmlFor="frames">Clip length</Label>
+                <select id="frames" value={frames} onChange={e => setFrames(Number(e.target.value))}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
+                  <option value={16}>Short — 16 frames ≈ 2 seconds</option>
+                  <option value={24}>Longer — 24 frames ≈ 3 seconds</option>
+                </select>
+                <p className="text-xs text-muted-foreground">Short clips are what a 6 GB GPU does well — longer videos get assembled from clips in later phases.</p>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="negative">Negative prompt <span className="text-muted-foreground">(what to avoid)</span></Label>
               <Input id="negative" value={negative} onChange={e => setNegative(e.target.value)}
@@ -120,7 +146,8 @@ export default function StudioPage() {
             </label>
             {error && <p className="text-sm text-red-500 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {error}</p>}
             <Button className="w-full" onClick={generate} disabled={busy || !prompt.trim()}>
-              <ImagePlus className="h-4 w-4 mr-2" /> {busy ? "Queuing…" : "Generate image"}
+              {mode === "video" ? <Film className="h-4 w-4 mr-2" /> : <ImagePlus className="h-4 w-4 mr-2" />}
+              {busy ? "Queuing…" : mode === "video" ? "Generate video" : "Generate image"}
             </Button>
             {hasQueued && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
@@ -165,20 +192,25 @@ export default function StudioPage() {
         <CardHeader>
           <CardTitle>Gallery</CardTitle>
           <CardDescription>
-            Your generated images, stored in your cloud gallery — they display on any device,
-            phone included.
+            Your generated images and videos, stored in your cloud gallery — they display
+            and play on any device, phone included.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {images.length === 0 ? (
+          {media.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing here yet — your finished generations will appear here.</p>
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
-              {images.map(a => (
+              {media.map(a => (
                 <figure key={a.id} className="space-y-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={a.url} alt={a.prompt || a.name} loading="lazy"
-                    className="aspect-square w-full rounded-lg border object-cover bg-muted" />
+                  {a.kind === "video" ? (
+                    <video src={a.url} controls preload="metadata" playsInline
+                      className="aspect-square w-full rounded-lg border object-cover bg-muted" />
+                  ) : (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={a.url} alt={a.prompt || a.name} loading="lazy"
+                      className="aspect-square w-full rounded-lg border object-cover bg-muted" />
+                  )}
                   <figcaption className="space-y-1">
                     <p className="text-xs text-muted-foreground line-clamp-2">{a.prompt || a.name}</p>
                     <a href={a.url} target="_blank" rel="noreferrer"

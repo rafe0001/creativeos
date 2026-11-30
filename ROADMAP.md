@@ -112,12 +112,31 @@ downloads. Starts with Stable Diffusion 1.5.
   verified). Later iterations: image-to-image, editing,
   background removal, upscaling, variations.
 
-### Phase 5 — AI Video Studio ⬜ Not started
+### Phase 5 — AI Video Studio 🔶 Built — PC install + live test remaining
 
-Text-to-video where supported, image-to-video, AI animation, model
-selection, resolution/duration controls, low-VRAM generation,
-background jobs with progress, video preview, FFmpeg processing and
-export, generation history. Quantized, hardware-compatible models only.
+Full scope: text-to-video where supported, image-to-video, AI
+animation, model selection, resolution/duration controls,
+low-VRAM generation, background jobs with progress, video
+preview, FFmpeg processing and export, generation history.
+Quantized, hardware-compatible models only.
+
+- **v1 (built 1 Dec 2026):** AnimateDiff-Evolved + the SD 1.5
+  motion module `mm_sd_v15_v2.ckpt` (1.82 GB) + VideoHelperSuite
+  (frames → H.264 MP4). The worker handles `video` jobs
+  (AnimateDiff workflow, batch = frames, VHS combine at 8 fps,
+  MP4 uploaded to the cloud bucket as a `video` asset, motion
+  modules registered in `models`); `--test-video` queues a
+  sample clip. The Studio gained an Image/Video mode toggle,
+  clip-length presets (16 ≈ 2 s, 24 ≈ 3 s) and a gallery that
+  plays videos inline.
+- Verified here: workflow graph shape-checked, lint + build
+  pass, and a video job inserted via the REST API was claimed
+  by the worker and its failure written back cleanly (engines
+  are unreachable from the build machine by design).
+- Remaining: install the two custom-node packs + the motion
+  module on the owner's PC and run the live tests — see
+  `ROADMAP_PHASE5_WINDOWS.md`. Later iterations: image-to-video,
+  longer/context-windowed clips, FFmpeg export tools.
 
 ### Phase 6 — AI UGC Creator ⬜ Not started
 
