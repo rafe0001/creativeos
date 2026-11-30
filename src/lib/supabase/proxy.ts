@@ -33,14 +33,18 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
-  const isAuthPath = path.startsWith("/login") || path.startsWith("/signup");
+  // Reachable while signed out. /reset is deliberately NOT in the
+  // bounce-away list: the recovery link lands there carrying a fresh
+  // session, and the user must be able to stay and set a new password.
+  const isAuthPath = path.startsWith("/login") || path.startsWith("/signup") || path.startsWith("/forgot") || path.startsWith("/reset");
+  const bounceAway = path.startsWith("/login") || path.startsWith("/signup") || path.startsWith("/forgot");
 
   if (!user && !isAuthPath) {
     const redirect = request.nextUrl.clone();
     redirect.pathname = "/login";
     return NextResponse.redirect(redirect);
   }
-  if (user && isAuthPath) {
+  if (user && bounceAway) {
     const redirect = request.nextUrl.clone();
     redirect.pathname = "/";
     return NextResponse.redirect(redirect);

@@ -20,6 +20,7 @@ Built by **Rafe Ajaz**.
 - shadcn/ui + lucide-react + next-themes
 - Accounts & data (Phase 4): Supabase (Postgres + Auth) with row-level security — data syncs across devices
 - Collaboration (Phase 5): share any project by email with editor or viewer roles — invitees see it the moment they log in with that email; security rules enforce who can view, edit, share or delete
+- Pro features (Phase 6): task checklists inside projects (progress follows the checklist), overdue / due-soon flags on Projects and Dashboard, and a full forgot-password reset flow
 
 ## Run locally
 ```bash
@@ -40,9 +41,10 @@ npm run start
 - **Phase 3** — GitHub backup + live deploy (Vercel)
 - **Phase 4** — user accounts (email + password), cloud database, cross-device sync
 - **Phase 5** — project sharing & collaboration (email invites, editor/viewer roles)
+- **Phase 6** — task checklists, due-date awareness, password reset
 
 ## Supabase setup (Phases 4–5)
 1. Create a free project at supabase.com
-2. Run `supabase-schema.sql`, then `supabase-phase5.sql` (both at the repo root) in the Supabase SQL Editor
+2. Run `supabase-schema.sql`, then `supabase-phase5.sql`, then `supabase-phase6.sql` (all at the repo root) in the Supabase SQL Editor. For password reset, also add `<your-site-url>/reset` under Authentication -> URL Configuration -> Redirect URLs
 3. Copy `.env.example` to `.env.local` and fill in your Project URL + publishable key
 4. Add the same two variables in Vercel → Project → Settings → Environment Variables

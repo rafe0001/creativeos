@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Project, CalEvent, ProjectMember, SEED_PROJECTS, SEED_EVENTS } from "@/lib/data";
+import { Project, CalEvent, ProjectMember, Task, SEED_PROJECTS, SEED_EVENTS, SEED_TASKS } from "@/lib/data";
 import { getSupabase } from "@/lib/supabase/client";
 
 interface DataCtx {
@@ -14,6 +14,10 @@ interface DataCtx {
   unshareProject: (projectId: string, email: string) => void;
   setMemberRole: (projectId: string, email: string, role: "editor" | "viewer") => void;
   leaveProject: (projectId: string) => void;
+  tasks: Task[];
+  addTask: (projectId: string, title: string) => void;
+  toggleTask: (taskId: string) => void;
+  deleteTask: (taskId: string) => void;
   events: CalEvent[]; addEvent: (e: CalEvent) => void; deleteEvent: (id: string) => void;
   displayName: string; setDisplayName: (v: string) => void;
   workspace: string; setWorkspace: (v: string) => void;
@@ -23,12 +27,14 @@ const Ctx = React.createContext<DataCtx | null>(null);
 type ProjectRow = Project & { user_id: string };
 type EventRow = CalEvent & { user_id: string };
 type MemberRow = { project_id: string; member_email: string; role: "editor" | "viewer" };
+type TaskRow = { id: string; project_id: string; title: string; done: boolean };
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
   const [userEmail, setUserEmail] = React.useState<string | null>(null);
   const [projects, setProjects] = React.useState<Project[]>(SEED_PROJECTS);
   const [members, setMembers] = React.useState<ProjectMember[]>([]);
+  const [tasks, setTasks] = React.useState<Task[]>(SEED_TASKS);
   const [events, setEvents] = React.useState<CalEvent[]>(SEED_EVENTS);
   const [displayName, setDisplayNameState] = React.useState("Creator");
   const [workspace, setWorkspaceState] = React.useState("CreativeOS");
@@ -42,7 +48,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const sb = getSupabase();
     if (!sb) return;
     const myEmail = (email ?? "").toLowerCase();
-    const [profileRes, projectsRes, eventsRes, membersRes] = await Promise.all([
+    const [profileRes, projectsRes, eventsRes, membersRes, tasksRes] = await Promise.all([
       sb.from("profiles").select("display_name, workspace").eq("user_id", uid).maybeSingle(),
       // RLS returns my own projects plus any shared with me.
       sb.from("projects").select("id, name, status, progress, due, notes, user_id").order("created_at", { ascending: false }),
@@ -50,6 +56,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // RLS returns member lists for every project I have a role on.
       // Tolerates the Phase 5 table not existing yet (error -> []).
       sb.from("project_members").select("project_id, member_email, role"),
+      // RLS returns tasks for every project I have a role on.
+      // Tolerates the Phase 6 table not existing yet (error -> []).
+      sb.from("tasks").select("id, project_id, title, done").order("created_at", { ascending: true }),
     ]);
     if (!profileRes.data) {
       // First ever load for this account: create the profile and seed
@@ -57,11 +66,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       await sb.from("profiles").insert({ user_id: uid, display_name: "Creator", workspace: "CreativeOS" });
       await sb.from("projects").insert(SEED_PROJECTS.map(p => ({ ...p, user_id: uid })));
       await sb.from("events").insert(SEED_EVENTS.map(e => ({ ...e, user_id: uid })));
+      await sb.from("tasks").insert(SEED_TASKS.map(t => ({ id: t.id, project_id: t.projectId, title: t.title, done: t.done })));
       setDisplayNameState("Creator");
       setWorkspaceState("CreativeOS");
       setProjects(SEED_PROJECTS.map(p => ({ ...p, role: "owner" as const })));
       setEvents(SEED_EVENTS);
       setMembers([]);
+      setTasks(SEED_TASKS);
       return;
     }
     setDisplayNameState(profileRes.data.display_name || "Creator");
@@ -74,6 +85,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       role: r.user_id === uid ? "owner" as const : (myRole.get(r.id) ?? "viewer" as const),
     })));
     setEvents((eventsRes.data ?? []) as CalEvent[]);
+    setTasks(((tasksRes.data ?? []) as TaskRow[]).map(t => ({ id: t.id, projectId: t.project_id, title: t.title, done: t.done })));
   }, []);
 
   // Loading the signed-in user and their cloud data on mount
@@ -104,9 +116,30 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, [loadAll]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  // When a project has a checklist, its progress follows the checklist:
+  // ticking tasks moves the bar, 100% marks the project Done.
+  const syncChecklistProgress = (projectId: string, list: Task[]) => {
+    const mine = list.filter(t => t.projectId === projectId);
+    if (mine.length === 0) return;
+    const progress = Math.round((mine.filter(t => t.done).length / mine.length) * 100);
+    const current = projects.find(x => x.id === projectId);
+    const status = progress === 100 ? "Done" as const
+      : current?.status === "Done" ? "In Progress" as const
+      : current?.status;
+    setProjects(prev => prev.map(x => x.id === projectId
+      ? { ...x, progress, ...(status ? { status } : {}) }
+      : x));
+    const sb = getSupabase();
+    if (sb && userIdRef.current) {
+      const patch: { progress: number; status?: string } = { progress };
+      if (status) patch.status = status;
+      sb.from("projects").update(patch).eq("id", projectId).then(({ error }) => { if (error) console.error("syncChecklistProgress", error.message); });
+    }
+  };
+
   const value: DataCtx = {
     ready, userEmail,
-    projects, events, displayName, workspace, members,
+    projects, events, displayName, workspace, members, tasks,
     signOut: () => {
       // Full-page navigation on purpose: clears all in-memory state and
       // lets the proxy re-check the session on the next request.
@@ -118,16 +151,17 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     },
     resetData: () => {
       const sb = getSupabase(); const uid = userIdRef.current;
-      setProjects(SEED_PROJECTS.map(p => ({ ...p, role: "owner" as const }))); setEvents(SEED_EVENTS); setMembers([]);
+      setProjects(SEED_PROJECTS.map(p => ({ ...p, role: "owner" as const }))); setEvents(SEED_EVENTS); setMembers([]); setTasks(SEED_TASKS);
       if (sb && uid) {
         (async () => {
           // Leave every project shared with me, then reset my own data
-          // (deleting my projects cascades their member lists).
+          // (deleting my projects cascades their members and tasks).
           if (emailRef.current) await sb.from("project_members").delete().eq("member_email", emailRef.current.toLowerCase());
           await sb.from("projects").delete().eq("user_id", uid);
           await sb.from("events").delete().eq("user_id", uid);
           await sb.from("projects").insert(SEED_PROJECTS.map(p => ({ ...p, user_id: uid })));
           await sb.from("events").insert(SEED_EVENTS.map(e => ({ ...e, user_id: uid })));
+          await sb.from("tasks").insert(SEED_TASKS.map(t => ({ id: t.id, project_id: t.projectId, title: t.title, done: t.done })));
         })();
       }
     },
@@ -144,6 +178,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     deleteProject: id => {
       setProjects(prev => prev.filter(x => x.id !== id));
       setMembers(prev => prev.filter(m => m.projectId !== id));
+      setTasks(prev => prev.filter(t => t.projectId !== id));
       const sb = getSupabase();
       if (sb && userIdRef.current) sb.from("projects").delete().eq("id", id).then(({ error }) => { if (error) console.error("deleteProject", error.message); });
     },
@@ -174,6 +209,32 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setMembers(prev => prev.filter(m => !(m.projectId === projectId && m.email === myEmail)));
       const sb = getSupabase();
       if (sb && myEmail) sb.from("project_members").delete().eq("project_id", projectId).eq("member_email", myEmail).then(({ error }) => { if (error) console.error("leaveProject", error.message); });
+    },
+    addTask: (projectId, title) => {
+      const clean = title.trim();
+      if (!clean) return;
+      const task: Task = { id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36), projectId, title: clean, done: false };
+      const next = [...tasks, task];
+      setTasks(next);
+      const sb = getSupabase();
+      if (sb) sb.from("tasks").insert({ id: task.id, project_id: projectId, title: clean, done: false }).then(({ error }) => { if (error) console.error("addTask", error.message); });
+      syncChecklistProgress(projectId, next);
+    },
+    toggleTask: taskId => {
+      const next = tasks.map(t => t.id === taskId ? { ...t, done: !t.done } : t);
+      setTasks(next);
+      const task = next.find(t => t.id === taskId);
+      const sb = getSupabase();
+      if (sb && task) sb.from("tasks").update({ done: task.done }).eq("id", taskId).then(({ error }) => { if (error) console.error("toggleTask", error.message); });
+      if (task) syncChecklistProgress(task.projectId, next);
+    },
+    deleteTask: taskId => {
+      const task = tasks.find(t => t.id === taskId);
+      const next = tasks.filter(t => t.id !== taskId);
+      setTasks(next);
+      const sb = getSupabase();
+      if (sb) sb.from("tasks").delete().eq("id", taskId).then(({ error }) => { if (error) console.error("deleteTask", error.message); });
+      if (task) syncChecklistProgress(task.projectId, next);
     },
     addEvent: e => {
       setEvents(prev => [...prev, e].sort((a, b) => a.date.localeCompare(b.date)));

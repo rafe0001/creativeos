@@ -39,7 +39,8 @@ export default function LoginPage() {
         <CardContent>
           <form onSubmit={submit} className="space-y-4">
             <div><Label htmlFor="email">Email</Label><Input id="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" /></div>
-            <div><Label htmlFor="password">Password</Label><Input id="password" type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Your password" /></div>
+            <div><Label htmlFor="password">Password</Label><Input id="password" type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Your password" />
+            <p className="mt-1 text-right text-xs"><Link href="/forgot" className="underline text-muted-foreground">Forgot password?</Link></p></div>
             {error && <p className="text-sm text-red-500">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy}>{busy ? "Logging in…" : "Log in"}</Button>
           </form>

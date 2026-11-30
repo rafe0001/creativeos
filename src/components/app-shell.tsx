@@ -34,7 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const pathname = usePathname();
   const { userEmail, signOut, displayName } = useData();
-  if (pathname.startsWith("/login") || pathname.startsWith("/signup")) {
+  if (pathname.startsWith("/login") || pathname.startsWith("/signup") || pathname.startsWith("/forgot") || pathname.startsWith("/reset")) {
     return <>{children}</>;
   }
   const current = NAV_ITEMS.find(i => i.href === pathname)?.label ?? "Dashboard";
@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="border-t p-4 space-y-2">
           {userEmail && <p className="text-xs text-muted-foreground break-all">{userEmail}</p>}
           <Button variant="outline" size="sm" className="w-full" onClick={signOut}><LogOut className="h-4 w-4 mr-2" /> Sign out</Button>
-          <p className="text-xs text-muted-foreground">Phase 5 — Collaboration<br/>Next.js • Supabase • Vercel</p>
+          <p className="text-xs text-muted-foreground">Phase 6 — Pro features<br/>Next.js • Supabase • Vercel</p>
         </div>
       </aside>
 
