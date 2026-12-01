@@ -180,6 +180,14 @@ Quantized, hardware-compatible models only.
   and never claims them. See ROADMAP_AI_HUB_WINDOWS.md. Next:
   Team mode — one task flowing through several AIs, each
   doing the stage it is best at.
+- **Local stack removed from the owner's PC (1 Dec 2026,
+  owner's decision):** ComfyUI + all models, Ollama and the
+  worker were uninstalled/deleted (verified: D: back to
+  75.5 GB free). The worker code stays in this repo and the
+  local engines can be reinstalled from the phase guides,
+  but until then the Studio's local engines have nothing to
+  run on — generation flows through the AI Hub. The RIFE
+  iteration is shelved with the local stack.
 
 ### Phase 6 — AI UGC Creator ⬜ Not started
 
