@@ -149,6 +149,27 @@ Quantized, hardware-compatible models only.
 - Later iterations: image-to-video, longer/context-windowed
   clips, FFmpeg export tools, a clip generated from the web
   Studio's own Generate button as the final end-user check.
+- **Web end-user check PASSED 1 Dec 2026 (18:57 IST):** a clip
+  generated from the Studio's own Generate button (worker in
+  watch mode) succeeded and landed in the gallery.
+- **Iteration 2 — Wan 2.1 engine (1 Dec 2026):** Wan 2.1 T2V
+  1.3B FP16 + UMT5-XXL FP8 encoder + Wan VAE installed on the
+  PC (~9.3 GB) and wired in as a second engine: the worker
+  routes `engine: "wan"` jobs to a native-node Wan workflow
+  (shift 8.0, cfg 6.0, uni_pc/simple, 30 steps) with an
+  optional RealESRGAN x2 upscale stage; the Studio has an
+  engine picker, Wan lengths (33/49/81 frames at 16 fps) and
+  Landscape/Portrait (Shorts) sizes. `--test-wan` queues the
+  sample job. Native 720p (14B) was evaluated and rejected
+  for this GPU — the pipeline route (generate 480p ->
+  interpolate -> upscale) is the sanctioned path to HD-class
+  files. **PC live test PASSED 1 Dec 2026 (~20:26 IST):** the
+  test clip rendered on the RTX 4050 with upscale on, uploaded
+  to cloud storage and verified in the gallery — 5 s, the
+  first full-length Wan clip. Still to add: the RIFE frame-
+  interpolation stage (32/64 fps) — needs the
+  ComfyUI-Frame-Interpolation add-on + a node probe, then a
+  small worker/Studio patch. See ROADMAP_PHASE5_WAN_WINDOWS.md.
 
 ### Phase 6 — AI UGC Creator ⬜ Not started
 
