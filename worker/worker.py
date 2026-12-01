@@ -333,6 +333,141 @@ def run_video_job(cfg, job):
     raise TimeoutError("ComfyUI did not finish within the job timeout")
 
 
+WAN_MODEL = "wan2.1_t2v_1.3B_fp16.safetensors"
+WAN_TEXT_ENCODER = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+WAN_VAE = "wan_2.1_vae.safetensors"
+WAN_UPSCALE_MODEL = "RealESRGAN_x2plus.pth"
+# The negative prompt from the official Wan 2.1 template — the
+# UMT5 encoder reads it fine, and it suppresses the model's known
+# failure modes (static frames, subtitles, extra fingers).
+WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，"
+                "静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，"
+                "多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，"
+                "形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，"
+                "背景人很多，倒着走")
+
+
+def comfy_object_options(cfg, node, field):
+    """COMBO options for one field of one node class, [] on any error.
+    Handles both spec shapes ComfyUI returns: [options, config] and
+    ["COMBO", {"options": [...]}]."""
+    try:
+        resp = requests.get(f"{cfg['COMFYUI_URL']}/object_info/{node}",
+                            timeout=10)
+        resp.raise_for_status()
+        spec = resp.json()[node]["input"]["required"][field]
+        if isinstance(spec, list) and spec:
+            if spec[0] == "COMBO" and len(spec) > 1 \
+                    and isinstance(spec[1], dict):
+                return spec[1].get("options", [])
+            return spec[0]
+        return []
+    except Exception:
+        return []
+
+
+def comfy_diffusion_models(cfg):
+    return comfy_object_options(cfg, "UNETLoader", "unet_name")
+
+
+def comfy_upscale_models(cfg):
+    return comfy_object_options(cfg, "UpscaleModelLoader", "model_name")
+
+
+def build_wan_workflow(prompt, params):
+    """Wan 2.1 T2V 1.3B on ComfyUI's native nodes: real motion at
+    480p / 16 fps, plus an optional RealESRGAN x2 upscale stage.
+    Node fields verified against the live object_info dump from
+    the user's PC (2026-12-01); sampler settings are the official
+    1.3B template's (shift 8.0, cfg 6.0, uni_pc / simple, 30 steps).
+    Frame interpolation (RIFE) joins this graph in a later step —
+    its node fields get probed after the add-on is installed.
+    Returns (workflow, combine_node_id)."""
+    length = int(params.get("length", params.get("frames", 81)))
+    workflow = {
+        "1": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": WAN_MODEL, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": WAN_TEXT_ENCODER, "type": "wan"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": WAN_VAE}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": prompt, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {
+            "text": params.get("negative") or WAN_NEGATIVE,
+            "clip": ["2", 0]}},
+        "6": {"class_type": "ModelSamplingSD3", "inputs": {
+            "model": ["1", 0], "shift": float(params.get("shift", 8.0))}},
+        "7": {"class_type": "EmptyHunyuanLatentVideo", "inputs": {
+            "width": int(params.get("width", 832)),
+            "height": int(params.get("height", 480)),
+            "length": length, "batch_size": 1}},
+        "8": {"class_type": "KSampler", "inputs": {
+            "seed": int(params.get("seed", random.randint(1, 2**31 - 1))),
+            "steps": int(params.get("steps", 30)),
+            "cfg": float(params.get("cfg", 6.0)),
+            "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0,
+            "model": ["6", 0], "positive": ["4", 0], "negative": ["5", 0],
+            "latent_image": ["7", 0]}},
+        "9": {"class_type": "VAEDecode", "inputs": {
+            "samples": ["8", 0], "vae": ["3", 0]}},
+    }
+    frames_node = "9"
+    combine_id = "10"
+    if params.get("upscale"):
+        workflow["10"] = {"class_type": "UpscaleModelLoader", "inputs": {
+            "model_name": WAN_UPSCALE_MODEL}}
+        workflow["11"] = {"class_type": "ImageUpscaleWithModel", "inputs": {
+            "upscale_model": ["10", 0], "image": ["9", 0]}}
+        frames_node = "11"
+        combine_id = "12"
+    workflow[combine_id] = {"class_type": "VHS_VideoCombine", "inputs": {
+        "images": [frames_node, 0],
+        "frame_rate": int(params.get("fps", 16)),
+        "loop_count": 0,
+        "filename_prefix": params.get("filename_prefix", "wan"),
+        "format": "video/h264-mp4", "pingpong": False,
+        "save_output": True}}
+    return workflow, combine_id
+
+
+def run_wan_job(cfg, job):
+    """Send one Wan 2.1 job to ComfyUI and wait for the combined
+    file. Mirrors run_video_job; Wan renders take minutes, so the
+    default deadline is 30 minutes, not 15."""
+    params = job.get("params") or {}
+    workflow, combine_id = build_wan_workflow(job.get("prompt", ""), params)
+    resp = requests.post(f"{cfg['COMFYUI_URL']}/prompt",
+                         json={"prompt": workflow}, timeout=180)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    if data.get("node_errors"):
+        raise RuntimeError(f"ComfyUI rejected the workflow: {data['node_errors']}")
+    resp.raise_for_status()
+    prompt_id = data["prompt_id"]
+    print(f"[worker] ComfyUI Wan job {prompt_id} started")
+
+    deadline = time.time() + int(params.get("timeout", 1800))
+    while time.time() < deadline:
+        time.sleep(5)
+        try:
+            hist = requests.get(f"{cfg['COMFYUI_URL']}/history/{prompt_id}",
+                                timeout=30)
+            hist.raise_for_status()
+            entry = hist.json().get(prompt_id)
+        except requests.RequestException:
+            continue  # ComfyUI busy mid-render; keep waiting
+        if not entry:
+            continue
+        status = entry.get("status", {})
+        if status.get("status_str") == "error":
+            raise RuntimeError(f"ComfyUI execution error: {status}")
+        if status.get("completed"):
+            return entry["outputs"][combine_id]["gifs"][0]
+    raise TimeoutError("ComfyUI did not finish within the job timeout")
+
+
 def comfy_checkpoints(cfg):
     try:
         resp = requests.get(
@@ -504,6 +639,13 @@ def sync_model_registry(cfg, sb):
             "license": "see AI_MODELS.md", "config": {"engine": "animatediff"},
             "is_active": True, "updated_at": now_iso(),
         })
+    for name in comfy_diffusion_models(cfg):
+        rows.append({
+            "id": f"{prefix}-wan-{name}", "user_id": sb.user_id,
+            "name": name, "kind": "video", "source": "Wan 2.1 (local)",
+            "license": "Apache-2.0", "config": {"engine": "wan"},
+            "is_active": True, "updated_at": now_iso(),
+        })
     for row in rows:
         sb.upsert("models", row)
     print(f"[worker] model registry synced: {len(rows)} local model(s)")
@@ -568,7 +710,13 @@ def process_job(cfg, sb, job):
             if params.get("enhance"):
                 job = dict(job)
                 job["prompt"] = enhance_prompt(cfg, original_prompt)
-            video = run_video_job(cfg, job)
+            engine = "wan" if (params.get("engine") == "wan"
+                                or job.get("model") == WAN_MODEL) \
+                else "animatediff"
+            if engine == "wan":
+                video = run_wan_job(cfg, job)
+            else:
+                video = run_video_job(cfg, job)
             local_url = comfy_view_url(cfg, video)
             url = local_url
             try:
@@ -589,14 +737,24 @@ def process_job(cfg, sb, job):
                 "kind": "video",
                 "name": video["filename"],
                 "url": url,
-                "metadata": {"engine": "animatediff",
-                             "model": job.get("model") or cfg["DEFAULT_CKPT"],
-                             "motion_module": MOTION_MODULE,
-                             "prompt": job.get("prompt", ""),
-                             "original_prompt": original_prompt,
-                             "frames": int(params.get("frames", 16)),
-                             "fps": int(params.get("fps", 8)),
-                             "local_url": local_url},
+                "metadata": ({"engine": "wan",
+                              "model": job.get("model") or WAN_MODEL,
+                              "prompt": job.get("prompt", ""),
+                              "original_prompt": original_prompt,
+                              "length": int(params.get(
+                                  "length", params.get("frames", 81))),
+                              "fps": int(params.get("fps", 16)),
+                              "upscale": bool(params.get("upscale", False)),
+                              "local_url": local_url}
+                             if engine == "wan" else
+                             {"engine": "animatediff",
+                              "model": job.get("model") or cfg["DEFAULT_CKPT"],
+                              "motion_module": MOTION_MODULE,
+                              "prompt": job.get("prompt", ""),
+                              "original_prompt": original_prompt,
+                              "frames": int(params.get("frames", 16)),
+                              "fps": int(params.get("fps", 8)),
+                              "local_url": local_url}),
                 "updated_at": now_iso(),
             })
             sb.update_job(job_id, status="succeeded", output_url=url)
@@ -663,6 +821,22 @@ def queue_test_video_job(sb):
     return job_id
 
 
+def queue_test_wan_job(sb):
+    job_id = f"job-{uuid.uuid4().hex[:16]}"
+    sb.insert("jobs", {
+        "id": job_id, "user_id": sb.user_id, "project_id": None,
+        "type": "video", "status": "queued", "model": "",
+        "prompt": "a red sports car driving through a neon city street "
+                  "at night, rain reflections, cinematic motion",
+        "params": {"engine": "wan", "seed": 42, "steps": 30,
+                   "length": 81, "fps": 16, "upscale": True,
+                   "filename_prefix": "CreativeOS_wantest"},
+        "updated_at": now_iso(),
+    })
+    print(f"[worker] test Wan job queued: {job_id}")
+    return job_id
+
+
 def queue_test_job(sb):
     job_id = f"job-{uuid.uuid4().hex[:16]}"
     sb.insert("jobs", {
@@ -697,6 +871,8 @@ def main():
         queue_test_job(sb)
     if "--test-video" in sys.argv:
         queue_test_video_job(sb)
+    if "--test-wan" in sys.argv:
+        queue_test_wan_job(sb)
     poll = int(cfg["POLL_SECONDS"])
     print(f"[worker] watching the jobs queue every {poll}s — Ctrl+C to stop")
     while True:

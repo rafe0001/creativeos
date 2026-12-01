@@ -22,7 +22,7 @@ interface DataCtx {
   jobs: GenJob[];
   assets: GenAsset[];
   createImageJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean }) => Promise<string | null>;
-  createVideoJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; frames: number; fps: number }) => Promise<string | null>;
+  createVideoJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; frames: number; fps: number; engine?: string; upscale?: boolean }) => Promise<string | null>;
   refreshStudio: () => Promise<void>;
   displayName: string; setDisplayName: (v: string) => void;
   workspace: string; setWorkspace: (v: string) => void;
@@ -199,12 +199,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const sb = getSupabase(); const ownerId = userIdRef.current;
       if (!sb || !ownerId) return "Cloud is not configured.";
       const id = "job-" + uid();
+      const wan = input.engine === "wan";
       const params: Record<string, unknown> = {
         width: input.width, height: input.height, steps: input.steps,
-        negative: input.negative.trim() || "blurry, low quality, deformed, watermark",
+        // Wan ships its own tuned negative prompt in the worker —
+        // send "" for it when the field is blank.
+        negative: input.negative.trim() || (wan ? "" : "blurry, low quality, deformed, watermark"),
         enhance: input.enhance, frames: input.frames, fps: input.fps,
-        filename_prefix: "video",
+        filename_prefix: wan ? "wan" : "video",
       };
+      if (wan) { params.engine = "wan"; params.upscale = input.upscale ?? false; }
       if (typeof input.seed === "number" && Number.isFinite(input.seed)) params.seed = input.seed;
       const { error } = await sb.from("jobs").insert({
         id, user_id: ownerId, project_id: null, type: "video", status: "queued",

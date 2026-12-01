@@ -16,6 +16,11 @@ const SIZES = [
   { id: "768x512", label: "Landscape — 768 × 512", width: 768, height: 512 },
 ] as const;
 
+const WAN_SIZES = [
+  { id: "832x480", label: "Landscape — 832 × 480", width: 832, height: 480 },
+  { id: "480x832", label: "Portrait (Shorts) — 480 × 832", width: 480, height: 832 },
+] as const;
+
 const STATUS_STYLE: Record<GenJob["status"], string> = {
   queued: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
   running: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
@@ -31,7 +36,11 @@ function StatusChip({ status }: { status: GenJob["status"] }) {
 export default function StudioPage() {
   const { jobs, assets, createImageJob, createVideoJob, refreshStudio } = useData();
   const [mode, setMode] = React.useState<"image" | "video">("image");
+  const [engine, setEngine] = React.useState<"animatediff" | "wan">("animatediff");
   const [frames, setFrames] = React.useState(16);
+  const [wanFrames, setWanFrames] = React.useState(81);
+  const [wanSizeId, setWanSizeId] = React.useState<(typeof WAN_SIZES)[number]["id"]>("832x480");
+  const [upscale, setUpscale] = React.useState(true);
   const [prompt, setPrompt] = React.useState("");
   const [negative, setNegative] = React.useState("");
   const [sizeId, setSizeId] = React.useState<(typeof SIZES)[number]["id"]>("512x512");
@@ -53,10 +62,18 @@ export default function StudioPage() {
 
   const media = assets.filter(a => a.kind === "image" || a.kind === "video");
   const hasQueued = jobs.some(j => j.status === "queued");
+  const wanActive = mode === "video" && engine === "wan";
+
+  const pickEngine = (e: "animatediff" | "wan") => {
+    setEngine(e);
+    setSteps(e === "wan" ? 30 : 20);
+  };
 
   const generate = async () => {
     setError(null);
-    const size = SIZES.find(s => s.id === sizeId) ?? SIZES[0];
+    const size = wanActive
+      ? WAN_SIZES.find(s => s.id === wanSizeId) ?? WAN_SIZES[0]
+      : SIZES.find(s => s.id === sizeId) ?? SIZES[0];
     const seedNum = seed.trim() === "" ? undefined : Number(seed.trim());
     if (seedNum !== undefined && !Number.isFinite(seedNum)) { setError("Seed must be a number (or left blank)."); return; }
     setBusy(true);
@@ -65,7 +82,13 @@ export default function StudioPage() {
       steps, seed: seedNum, enhance,
     };
     const err = mode === "video"
-      ? await createVideoJob({ ...base, frames, fps: 8 })
+      ? await createVideoJob({
+          ...base,
+          frames: wanActive ? wanFrames : frames,
+          fps: wanActive ? 16 : 8,
+          engine,
+          upscale: wanActive ? upscale : undefined,
+        })
       : await createImageJob(base);
     setBusy(false);
     if (err) setError(err);
@@ -85,7 +108,7 @@ export default function StudioPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Create</CardTitle>
-            <CardDescription>Jobs run on your laptop&apos;s worker (ComfyUI + SD 1.5 + AnimateDiff).</CardDescription>
+            <CardDescription>Jobs run on your laptop&apos;s worker — AnimateDiff for fast clips, Wan 2.1 for quality.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="What to create">
@@ -105,14 +128,48 @@ export default function StudioPage() {
             </div>
             {mode === "video" && (
               <div className="space-y-2">
-                <Label htmlFor="frames">Clip length</Label>
-                <select id="frames" value={frames} onChange={e => setFrames(Number(e.target.value))}
+                <Label htmlFor="engine">Engine</Label>
+                <select id="engine" value={engine} onChange={e => pickEngine(e.target.value as "animatediff" | "wan")}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  <option value={16}>Short — 16 frames ≈ 2 seconds</option>
-                  <option value={24}>Longer — 24 frames ≈ 3 seconds</option>
+                  <option value="animatediff">AnimateDiff — fast (SD 1.5, ~2 min)</option>
+                  <option value="wan">Wan 2.1 — quality (real motion, slower)</option>
                 </select>
-                <p className="text-xs text-muted-foreground">Short clips are what a 6 GB GPU does well — longer videos get assembled from clips in later phases.</p>
               </div>
+            )}
+            {mode === "video" && (
+              <div className="space-y-2">
+                <Label htmlFor="frames">Clip length</Label>
+                <select id="frames" value={wanActive ? wanFrames : frames}
+                  onChange={e => { if (wanActive) setWanFrames(Number(e.target.value)); else setFrames(Number(e.target.value)); }}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
+                  {engine === "wan" ? (
+                    <>
+                      <option value={33}>Short — 33 frames ≈ 2 seconds</option>
+                      <option value={49}>Medium — 49 frames ≈ 3 seconds</option>
+                      <option value={81}>Full — 81 frames ≈ 5 seconds</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value={16}>Short — 16 frames ≈ 2 seconds</option>
+                      <option value={24}>Longer — 24 frames ≈ 3 seconds</option>
+                    </>
+                  )}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {engine === "wan"
+                    ? "Wan renders real motion at 16 fps. A 5-second clip can take 10+ minutes on your GPU — it keeps working in the queue."
+                    : "Short clips are what a 6 GB GPU does well — longer videos get assembled from clips in later phases."}
+                </p>
+              </div>
+            )}
+            {wanActive && (
+              <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
+                <input type="checkbox" checked={upscale} onChange={e => setUpscale(e.target.checked)} className="mt-0.5 accent-primary" />
+                <span className="text-sm">
+                  <span className="font-medium">HD upscale</span>
+                  <span className="block text-muted-foreground">RealESRGAN ×2 after rendering — 832 × 480 becomes 1664 × 960. Adds a few minutes.</span>
+                </span>
+              </label>
             )}
             <div className="space-y-2">
               <Label htmlFor="negative">Negative prompt <span className="text-muted-foreground">(what to avoid)</span></Label>
@@ -122,9 +179,13 @@ export default function StudioPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label htmlFor="size">Size</Label>
-                <select id="size" value={sizeId} onChange={e => setSizeId(e.target.value as typeof sizeId)}
+                <select id="size" value={wanActive ? wanSizeId : sizeId}
+                  onChange={e => {
+                    if (wanActive) setWanSizeId(e.target.value as (typeof WAN_SIZES)[number]["id"]);
+                    else setSizeId(e.target.value as (typeof SIZES)[number]["id"]);
+                  }}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  {SIZES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                  {(wanActive ? WAN_SIZES : SIZES).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
                 </select>
               </div>
               <div className="space-y-2">

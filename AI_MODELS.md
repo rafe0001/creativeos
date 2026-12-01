@@ -39,9 +39,14 @@ Installed/available models are registered as rows in the `models` table:
 |---|---|---|---|
 | AnimateDiff (with SD 1.5) | image-to-video / animation | the realistic route on 6 GB at short lengths + low resolution | Open RAIL-M (base) + repo license |
 | SVD (img2vid, quantized) | image-to-video | heavy for 6 GB; try only with offloading | Stability AI license (research/non-commercial terms — verify before any commercial use) |
+| Wan 2.1 T2V 1.3B (FP16) + UMT5-XXL FP8 encoder + Wan VAE | text-to-video, 480p / 16 fps | installed 2026-12-01 (Phase 5 iteration 2); runs on 6 GB via ComfyUI dynamic VRAM/offloading | Apache-2.0 |
+| Real-ESRGAN x2plus | frame upscaling in the video pipeline (480p -> ~1080p class) | light, per-frame | BSD-3 |
+| RIFE (via ComfyUI-Frame-Interpolation) | frame interpolation 16 -> 32/64 fps | light | MIT (code); check model weights |
 
 Large text-to-video models are **out of scope** for this hardware; the
-roadmap says so explicitly.
+roadmap says so explicitly. The 14B Wan models stay out of scope for
+the same reason; the 1.3B + interpolate + upscale pipeline is the
+sanctioned route to HD-class files on this PC.
 
 ### Language (Roadmap Phases 3 + 9)
 
