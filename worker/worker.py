@@ -78,6 +78,9 @@ def now_iso():
 # AI Hub engines (Studio, owner-only): jobs for these are requests
 # the owner fulfils outside the worker — see ROADMAP_AI_HUB_WINDOWS.md.
 EXTERNAL_ENGINES = ("muse", "gemini", "chatgpt")
+# Team parent jobs (params.engine == "team") are bookkeeping
+# rows for a set of Hub stage jobs — never claim them either.
+SKIP_ENGINES = EXTERNAL_ENGINES + ("team",)
 
 
 class Supabase:
@@ -149,7 +152,7 @@ class Supabase:
         )
         for row in rows or []:
             if (row.get("params") or {}).get("engine") \
-                    not in EXTERNAL_ENGINES:
+                    not in SKIP_ENGINES:
                 return row
         return None
 

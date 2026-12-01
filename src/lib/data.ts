@@ -5,7 +5,7 @@ export interface ProjectMember { projectId: string; email: string; role: "editor
 export interface Task { id: string; projectId: string; title: string; done: boolean; }
 export interface CalEvent { id: string; title: string; date: string; }
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-export interface GenJob { id: string; type: string; status: JobStatus; prompt: string; model: string; outputUrl: string | null; error: string | null; createdAt: string; }
+export interface GenJob { id: string; type: string; status: JobStatus; prompt: string; model: string; outputUrl: string | null; error: string | null; createdAt: string; teamId: string | null; stage: number | null; }
 export interface GenAsset { id: string; jobId: string | null; kind: string; name: string; url: string; prompt: string; createdAt: string; }
 export const STATUSES: ProjectStatus[] = ["Planning", "In Progress", "Review", "Done"];
 export const SEED_PROJECTS: Project[] = [

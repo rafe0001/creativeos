@@ -177,9 +177,13 @@ Quantized, hardware-compatible models only.
   the Gemini app on the owner's Pro account, the ChatGPT app),
   and completed by attaching the file; the result lands in the
   gallery labelled by engine. The worker scans past Hub jobs
-  and never claims them. See ROADMAP_AI_HUB_WINDOWS.md. Next:
-  Team mode — one task flowing through several AIs, each
-  doing the stage it is best at.
+  and never claims them. See ROADMAP_AI_HUB_WINDOWS.md.
+- **Team mode v1 (1 Dec 2026):** one task in the Studio's
+  Team tab becomes three linked Hub stages — Muse hero
+  image, Gemini (Veo) main clip, ChatGPT (Sora) alternate
+  clip — grouped under a parent job that completes itself
+  when the stages are attached. Each AI does the stage it
+  is best at; assembly/voice/subtitles stages come later.
 - **Local stack removed from the owner's PC (1 Dec 2026,
   owner's decision):** ComfyUI + all models, Ollama and the
   worker were uninstalled/deleted (verified: D: back to

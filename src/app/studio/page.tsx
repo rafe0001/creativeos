@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink, Film, Image as ImageIcon } from "lucide-react";
+import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink, Film, Image as ImageIcon, Users } from "lucide-react";
 import { useData, EXTERNAL_ENGINES } from "@/components/data-provider";
 import { GenJob } from "@/lib/data";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,8 +39,8 @@ function StatusChip({ status }: { status: GenJob["status"] }) {
 }
 
 export default function StudioPage() {
-  const { jobs, assets, createImageJob, createVideoJob, refreshStudio, userEmail, attachJobResult, cancelJob } = useData();
-  const [mode, setMode] = React.useState<"image" | "video">("image");
+  const { jobs, assets, createImageJob, createVideoJob, createTeamJob, refreshStudio, userEmail, attachJobResult, cancelJob } = useData();
+  const [mode, setMode] = React.useState<"image" | "video" | "team">("image");
   const [engine, setEngine] = React.useState<ExternalEngine>("gemini");
   const [imageEngine, setImageEngine] = React.useState<ExternalEngine>("muse");
   const [attachingId, setAttachingId] = React.useState<string | null>(null);
@@ -66,7 +66,8 @@ export default function StudioPage() {
   // Every engine is an AI Hub engine now — the local GPU engines
   // were removed from the owner's PC (1 Dec 2026), so the Studio
   // offers Hub engines only.
-  const activeExternal: ExternalEngine = mode === "video" ? engine : imageEngine;
+  const activeExternal: ExternalEngine | null =
+    mode === "team" ? null : mode === "video" ? engine : imageEngine;
 
   const onAttach = async (job: GenJob, file: File | undefined) => {
     if (!file) return;
@@ -79,6 +80,13 @@ export default function StudioPage() {
 
   const generate = async () => {
     setError(null);
+    if (mode === "team") {
+      setBusy(true);
+      const err = await createTeamJob(prompt);
+      setBusy(false);
+      if (err) setError(err);
+      return;
+    }
     setBusy(true);
     // Hub requests carry the prompt only; the size/steps fields
     // exist for the job record's shape and are ignored externally.
@@ -88,6 +96,23 @@ export default function StudioPage() {
       : await createImageJob({ ...base, engine: imageEngine });
     setBusy(false);
     if (err) setError(err);
+  };
+
+  // Queue display order: team stage jobs sit directly under
+  // their team parent instead of floating in the flat list.
+  const jobById = new Map(jobs.map(j => [j.id, j]));
+  const displayJobs: GenJob[] = [];
+  for (const j of jobs) {
+    if (j.teamId && jobById.has(j.teamId)) continue;
+    displayJobs.push(j);
+    if (j.model === "team") {
+      displayJobs.push(...jobs.filter(k => k.teamId === j.id)
+        .sort((a, b) => (a.stage ?? 0) - (b.stage ?? 0)));
+    }
+  }
+  const teamProgress = (parentId: string) => {
+    const kids = jobs.filter(k => k.teamId === parentId);
+    return { done: kids.filter(k => k.status === "succeeded").length, total: kids.length };
   };
 
   return (
@@ -115,12 +140,15 @@ export default function StudioPage() {
               </p>
             ) : (
             <>
-            <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="What to create">
+            <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="What to create">
               <Button type="button" variant={mode === "image" ? "default" : "outline"} onClick={() => setMode("image")}>
                 <ImageIcon className="h-4 w-4 mr-2" /> Image
               </Button>
               <Button type="button" variant={mode === "video" ? "default" : "outline"} onClick={() => setMode("video")}>
                 <Film className="h-4 w-4 mr-2" /> Video
+              </Button>
+              <Button type="button" variant={mode === "team" ? "default" : "outline"} onClick={() => setMode("team")}>
+                <Users className="h-4 w-4 mr-2" /> Team
               </Button>
             </div>
             {mode === "image" && (
@@ -135,7 +163,9 @@ export default function StudioPage() {
             <div className="space-y-2">
               <Label htmlFor="prompt">Prompt</Label>
               <Textarea id="prompt" rows={3} value={prompt} onChange={e => setPrompt(e.target.value)}
-                placeholder={mode === "video"
+                placeholder={mode === "team"
+                  ? "the task — e.g. a 15-second promo for my GTA 6 Shorts channel"
+                  : mode === "video"
                   ? "a red sports car driving through a neon city at night, rain reflections"
                   : "a lighthouse on a cliff at sunset, waves crashing, dramatic sky"} />
             </div>
@@ -148,6 +178,15 @@ export default function StudioPage() {
                 </select>
               </div>
             )}
+            {mode === "team" && (
+              <div className="text-xs text-muted-foreground rounded-lg bg-muted p-3 space-y-1">
+                <p className="font-medium text-foreground">One task — the team splits it into 3 stages:</p>
+                <p>1. <span className="font-medium">Muse</span> — hero image (ask in chat, attach the file)</p>
+                <p>2. <span className="font-medium">Gemini</span> — main video clip (Veo in your Pro app)</p>
+                <p>3. <span className="font-medium">ChatGPT</span> — alternate clip (Sora in the app)</p>
+                <p>Each stage appears in your queue with its own prompt. Attach each file and the team job completes itself.</p>
+              </div>
+            )}
             {activeExternal && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
                 AI Hub request — only the prompt is used; size and steps don&apos;t apply. Queue it, then: {EXTERNAL_STEPS[activeExternal]}
@@ -155,8 +194,8 @@ export default function StudioPage() {
             )}
             {error && <p className="text-sm text-red-500 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {error}</p>}
             <Button className="w-full" onClick={generate} disabled={busy || !prompt.trim()}>
-              {mode === "video" ? <Film className="h-4 w-4 mr-2" /> : <ImagePlus className="h-4 w-4 mr-2" />}
-              {busy ? "Queuing…" : activeExternal ? "Queue request" : mode === "video" ? "Generate video" : "Generate image"}
+              {mode === "team" ? <Users className="h-4 w-4 mr-2" /> : mode === "video" ? <Film className="h-4 w-4 mr-2" /> : <ImagePlus className="h-4 w-4 mr-2" />}
+              {busy ? "Queuing…" : mode === "team" ? "Start team job" : "Queue request"}
             </Button>
             {hasQueued && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
@@ -180,13 +219,15 @@ export default function StudioPage() {
               <p className="text-sm text-muted-foreground">No generations yet — write a prompt and hit Generate.</p>
             ) : (
               <ul className="space-y-3">
-                {jobs.map(j => (
-                  <li key={j.id} className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                {displayJobs.map(j => (
+                  <li key={j.id} className={"flex items-start justify-between gap-3 rounded-lg border p-3" + (j.teamId ? " ml-6 border-l-4 border-l-primary/40" : "")}>
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{j.prompt || "(no prompt)"}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {new Date(j.createdAt).toLocaleString()} • {j.type}
                         {isExternalJob(j) && <> • AI Hub: {j.model}</>}
+                        {j.model === "team" && <> • AI Team — {teamProgress(j.id).done}/{teamProgress(j.id).total} stages attached</>}
+                        {j.teamId && <> • Team stage {j.stage} of 3</>}
                       </p>
                       {j.status === "failed" && j.error && (
                         <p className="text-xs text-red-500 mt-1 break-words">{j.error}</p>
@@ -202,10 +243,16 @@ export default function StudioPage() {
                           <span className="text-xs text-muted-foreground">{EXTERNAL_STEPS[j.model as ExternalEngine]}</span>
                         </div>
                       )}
-                      {!isExternalJob(j) && j.status === "queued" && (
+                      {j.model === "" && j.status === "queued" && (
                         <div className="flex flex-wrap items-center gap-2 mt-2">
                           <Button type="button" variant="ghost" size="sm" onClick={() => void cancelJob(j.id)}>Cancel</Button>
                           <span className="text-xs text-muted-foreground">Local job — the local engines were removed from the PC, so this can&apos;t run anymore.</span>
+                        </div>
+                      )}
+                      {j.model === "team" && j.status === "queued" && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          <Button type="button" variant="ghost" size="sm" onClick={() => void cancelJob(j.id)}>Cancel team job</Button>
+                          <span className="text-xs text-muted-foreground">Cancelling also cancels the stages that are still waiting.</span>
                         </div>
                       )}
                     </div>

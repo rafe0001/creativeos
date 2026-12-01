@@ -24,6 +24,7 @@ interface DataCtx {
   createImageJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; engine?: string }) => Promise<string | null>;
   createVideoJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; frames: number; fps: number; engine?: string; upscale?: boolean }) => Promise<string | null>;
   attachJobResult: (job: GenJob, file: File) => Promise<string | null>;
+  createTeamJob: (task: string) => Promise<string | null>;
   cancelJob: (jobId: string) => Promise<void>;
   refreshStudio: () => Promise<void>;
   displayName: string; setDisplayName: (v: string) => void;
@@ -43,9 +44,9 @@ type ProjectRow = Project & { user_id: string };
 type EventRow = CalEvent & { user_id: string };
 type MemberRow = { project_id: string; member_email: string; role: "editor" | "viewer" };
 type TaskRow = { id: string; project_id: string; title: string; done: boolean };
-type JobRow = { id: string; type: string; status: GenJob["status"]; prompt: string; model: string; output_url: string | null; error: string | null; created_at: string };
+type JobRow = { id: string; type: string; status: GenJob["status"]; prompt: string; model: string; output_url: string | null; error: string | null; created_at: string; params: { team_id?: string; stage?: number } | null };
 type AssetRow = { id: string; job_id: string | null; kind: string; name: string; url: string; metadata: { prompt?: string } | null; created_at: string };
-const mapJob = (r: JobRow): GenJob => ({ id: r.id, type: r.type, status: r.status, prompt: r.prompt, model: r.model, outputUrl: r.output_url, error: r.error, createdAt: r.created_at });
+const mapJob = (r: JobRow): GenJob => ({ id: r.id, type: r.type, status: r.status, prompt: r.prompt, model: r.model, outputUrl: r.output_url, error: r.error, createdAt: r.created_at, teamId: r.params?.team_id ?? null, stage: r.params?.stage ?? null });
 const mapAsset = (r: AssetRow): GenAsset => ({ id: r.id, jobId: r.job_id, kind: r.kind, name: r.name, url: r.url, prompt: r.metadata?.prompt ?? "", createdAt: r.created_at });
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
@@ -82,7 +83,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       sb.from("tasks").select("id, project_id, title, done").order("created_at", { ascending: true }),
       // Roadmap Phase 4: my generation jobs and assets (owner-only RLS).
       // Tolerates the tables being absent (error -> []).
-      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at, params").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
       sb.from("assets").select("id, job_id, kind, name, url, metadata, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(60),
     ]);
     if (!profileRes.data) {
@@ -120,10 +121,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const uid = userIdRef.current;
     if (!sb || !uid) return;
     const [jobsRes, assetsRes] = await Promise.all([
-      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("jobs").select("id, type, status, prompt, model, output_url, error, created_at, params").eq("user_id", uid).order("created_at", { ascending: false }).limit(50),
       sb.from("assets").select("id, job_id, kind, name, url, metadata, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(60),
     ]);
-    if (jobsRes.data) setJobs((jobsRes.data as JobRow[]).map(mapJob));
+    if (jobsRes.data) {
+      const mapped = (jobsRes.data as JobRow[]).map(mapJob);
+      // Team sync: a team parent finishes when all of its stage
+      // jobs are done — succeeded if at least one stage delivered.
+      for (const parent of mapped) {
+        if (parent.model !== "team" || parent.status === "succeeded" || parent.status === "failed" || parent.status === "cancelled") continue;
+        const kids = mapped.filter(j => j.teamId === parent.id);
+        if (kids.length === 0) continue;
+        const terminal = kids.every(k => k.status === "succeeded" || k.status === "failed" || k.status === "cancelled");
+        if (!terminal) continue;
+        const next = kids.some(k => k.status === "succeeded") ? "succeeded" as const : "failed" as const;
+        parent.status = next;
+        void sb.from("jobs").update({ status: next }).eq("id", parent.id);
+      }
+      setJobs(mapped);
+    }
     if (assetsRes.data) setAssets((assetsRes.data as AssetRow[]).map(mapAsset));
   }, []);
 
@@ -202,7 +218,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setJobs(prev => [{
         id, type: "image", status: "queued" as const, prompt,
         model: external ? input.engine! : "",
-        outputUrl: null, error: null, createdAt: new Date().toISOString(),
+        outputUrl: null, error: null, createdAt: new Date().toISOString(), teamId: null, stage: null,
       }, ...prev]);
       return null;
     },
@@ -232,8 +248,44 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setJobs(prev => [{
         id, type: "video", status: "queued" as const, prompt,
         model: isExternalEngine(input.engine) ? input.engine! : "",
-        outputUrl: null, error: null, createdAt: new Date().toISOString(),
+        outputUrl: null, error: null, createdAt: new Date().toISOString(), teamId: null, stage: null,
       }, ...prev]);
+      return null;
+    },
+    createTeamJob: async (task) => {
+      const clean = task.trim();
+      if (!clean) return "Describe the task first.";
+      const sb = getSupabase(); const ownerId = userIdRef.current;
+      if (!sb || !ownerId) return "Cloud is not configured.";
+      // One task, three stages — each stage goes to the AI that
+      // does it best. All three are AI Hub requests: the owner
+      // generates in each app and attaches the files; the parent
+      // job tracks overall progress (see refreshStudio's sync).
+      const parentId = "job-" + uid();
+      const stages = [
+        { type: "image", engine: "muse", stage: 1, prompt: `${clean} — hero image: the single most striking visual for this task, cinematic, high detail` },
+        { type: "video", engine: "gemini", stage: 2, prompt: `${clean} — main video clip: the primary moving shot for this task` },
+        { type: "video", engine: "chatgpt", stage: 3, prompt: `${clean} — alternate video clip: a different angle / B-roll for this task` },
+      ];
+      const now = new Date().toISOString();
+      const parent: GenJob = {
+        id: parentId, type: "workflow", status: "queued", prompt: clean, model: "team",
+        outputUrl: null, error: null, createdAt: now, teamId: null, stage: null,
+      };
+      const kids: GenJob[] = stages.map(s => ({
+        id: "job-" + uid(), type: s.type, status: "queued" as const, prompt: s.prompt, model: s.engine,
+        outputUrl: null, error: null, createdAt: now, teamId: parentId, stage: s.stage,
+      }));
+      const rows = [parent, ...kids].map(j => ({
+        id: j.id, user_id: ownerId, project_id: null, type: j.type, status: "queued",
+        model: j.model, prompt: j.prompt,
+        params: j.model === "team"
+          ? { engine: "team", stages: kids.length }
+          : { engine: j.model, team_id: parentId, stage: j.stage, filename_prefix: "team" },
+      }));
+      const { error } = await sb.from("jobs").insert(rows);
+      if (error) return error.message;
+      setJobs(prev => [parent, ...kids, ...prev]);
       return null;
     },
     attachJobResult: async (job, file) => {
@@ -269,7 +321,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const sb = getSupabase();
       if (!sb) return;
       await sb.from("jobs").update({ status: "cancelled" }).eq("id", jobId);
-      setJobs(prev => prev.map(j => j.id === jobId
+      // Cancelling a team parent also cancels its still-queued stages.
+      const parent = jobs.find(j => j.id === jobId);
+      const kidIds = parent?.model === "team"
+        ? jobs.filter(j => j.teamId === jobId && j.status === "queued").map(j => j.id)
+        : [];
+      for (const kidId of kidIds) {
+        await sb.from("jobs").update({ status: "cancelled" }).eq("id", kidId);
+      }
+      setJobs(prev => prev.map(j => j.id === jobId || kidIds.includes(j.id)
         ? { ...j, status: "cancelled" as const } : j));
     },
     signOut: () => {

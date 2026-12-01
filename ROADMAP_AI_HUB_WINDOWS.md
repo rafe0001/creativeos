@@ -41,9 +41,24 @@ inside their own apps, not inside websites:
 - Nothing about the site becomes public: sign-in is still
   required for everything.
 
-## Team mode (next)
+## Team mode (v1, built 1 Dec 2026)
 
-The Hub is the socket the external AIs plug into. Team jobs —
-one task flowing through several AIs, each doing the stage it is
-best at (script -> stills -> motion -> polish -> voice ->
-assembly) — build on top of it.
+The Hub is the socket the external AIs plug into. A **team job**
+takes one task and splits it into three Hub stages, each given
+to the AI that does it best:
+
+1. **Muse** — hero image (ask in Muse chat, attach the file)
+2. **Gemini** — main video clip (Veo, Pro app)
+3. **ChatGPT** — alternate video clip (Sora, app)
+
+In the Studio: the **Team** tab, one task prompt, *Start team
+job*. The queue shows a parent job (type `workflow`, model
+`team`) with its three stage jobs grouped under it, each with a
+ready-made stage prompt. Attach each stage's file as usual; when
+all stages are done the parent flips to *succeeded* on its own
+(if at least one stage delivered). Cancelling the parent cancels
+its waiting stages. The worker never claims team parents or Hub
+stages.
+
+Later stages as the platform grows: script/voice/subtitles and
+automatic assembly of the stage files into one finished video.
