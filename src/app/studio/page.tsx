@@ -6,20 +6,8 @@ import { GenJob } from "@/lib/data";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-
-const SIZES = [
-  { id: "512x512", label: "Square — 512 × 512", width: 512, height: 512 },
-  { id: "512x768", label: "Portrait — 512 × 768", width: 512, height: 768 },
-  { id: "768x512", label: "Landscape — 768 × 512", width: 768, height: 512 },
-] as const;
-
-const WAN_SIZES = [
-  { id: "832x480", label: "Landscape — 832 × 480", width: 832, height: 480 },
-  { id: "480x832", label: "Portrait (Shorts) — 480 × 832", width: 480, height: 832 },
-] as const;
 
 // AI Hub: external engines are owner-only — the option is rendered
 // only for the owner's own sign-in, and nobody invited to a project
@@ -53,26 +41,17 @@ function StatusChip({ status }: { status: GenJob["status"] }) {
 export default function StudioPage() {
   const { jobs, assets, createImageJob, createVideoJob, refreshStudio, userEmail, attachJobResult, cancelJob } = useData();
   const [mode, setMode] = React.useState<"image" | "video">("image");
-  const [engine, setEngine] = React.useState<"animatediff" | "wan" | ExternalEngine>("animatediff");
-  const [imageEngine, setImageEngine] = React.useState<"local" | ExternalEngine>("local");
+  const [engine, setEngine] = React.useState<ExternalEngine>("gemini");
+  const [imageEngine, setImageEngine] = React.useState<ExternalEngine>("muse");
   const [attachingId, setAttachingId] = React.useState<string | null>(null);
   const [attachError, setAttachError] = React.useState<string | null>(null);
-  const [frames, setFrames] = React.useState(16);
-  const [wanFrames, setWanFrames] = React.useState(81);
-  const [wanSizeId, setWanSizeId] = React.useState<(typeof WAN_SIZES)[number]["id"]>("832x480");
-  const [upscale, setUpscale] = React.useState(true);
   const [prompt, setPrompt] = React.useState("");
-  const [negative, setNegative] = React.useState("");
-  const [sizeId, setSizeId] = React.useState<(typeof SIZES)[number]["id"]>("512x512");
-  const [steps, setSteps] = React.useState(20);
-  const [seed, setSeed] = React.useState("");
-  const [enhance, setEnhance] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   // Live status: re-read jobs + assets every 4 seconds while the
-  // page is open, so a job flips queued -> running -> succeeded
-  // on its own as the local worker processes it.
+  // page is open, so a job flips to succeeded on its own as soon
+  // as its result file is attached.
   const refreshRef = React.useRef(refreshStudio);
   React.useEffect(() => { refreshRef.current = refreshStudio; }, [refreshStudio]);
   React.useEffect(() => {
@@ -82,19 +61,12 @@ export default function StudioPage() {
 
   const media = assets.filter(a => a.kind === "image" || a.kind === "video");
   const hasQueued = jobs.some(j => j.status === "queued");
-  const wanActive = mode === "video" && engine === "wan";
   const isOwner = (userEmail ?? "").toLowerCase() === OWNER_EMAIL;
   const isExternalJob = (j: GenJob) => (EXTERNAL_ENGINES as readonly string[]).includes(j.model);
-  const activeExternal: ExternalEngine | null =
-    mode === "video"
-      ? (engine === "muse" || engine === "gemini" || engine === "chatgpt" ? engine : null)
-      : (imageEngine !== "local" ? imageEngine : null);
-
-  const pickEngine = (e: "animatediff" | "wan" | ExternalEngine) => {
-    setEngine(e);
-    if (e === "wan") setSteps(30);
-    else if (e === "animatediff") setSteps(20);
-  };
+  // Every engine is an AI Hub engine now — the local GPU engines
+  // were removed from the owner's PC (1 Dec 2026), so the Studio
+  // offers Hub engines only.
+  const activeExternal: ExternalEngine = mode === "video" ? engine : imageEngine;
 
   const onAttach = async (job: GenJob, file: File | undefined) => {
     if (!file) return;
@@ -107,25 +79,13 @@ export default function StudioPage() {
 
   const generate = async () => {
     setError(null);
-    const size = wanActive
-      ? WAN_SIZES.find(s => s.id === wanSizeId) ?? WAN_SIZES[0]
-      : SIZES.find(s => s.id === sizeId) ?? SIZES[0];
-    const seedNum = seed.trim() === "" ? undefined : Number(seed.trim());
-    if (seedNum !== undefined && !Number.isFinite(seedNum)) { setError("Seed must be a number (or left blank)."); return; }
     setBusy(true);
-    const base = {
-      prompt, negative, width: size.width, height: size.height,
-      steps, seed: seedNum, enhance,
-    };
+    // Hub requests carry the prompt only; the size/steps fields
+    // exist for the job record's shape and are ignored externally.
+    const base = { prompt, negative: "", width: 512, height: 512, steps: 20, seed: undefined, enhance: false };
     const err = mode === "video"
-      ? await createVideoJob({
-          ...base,
-          frames: wanActive ? wanFrames : frames,
-          fps: wanActive ? 16 : 8,
-          engine,
-          upscale: wanActive ? upscale : undefined,
-        })
-      : await createImageJob({ ...base, engine: imageEngine !== "local" ? imageEngine : undefined });
+      ? await createVideoJob({ ...base, frames: 16, fps: 8, engine })
+      : await createImageJob({ ...base, engine: imageEngine });
     setBusy(false);
     if (err) setError(err);
   };
@@ -135,7 +95,7 @@ export default function StudioPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold flex items-center gap-2"><WandSparkles className="h-5 w-5" /> AI Studio</h2>
-          <p className="text-sm text-muted-foreground mt-1">Describe an image or a short video — your PC&apos;s GPU creates it. Free, local, unlimited.</p>
+          <p className="text-sm text-muted-foreground mt-1">Your private AI Hub — queue a request here, generate it with Muse, Gemini or ChatGPT, attach the file, done.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void refreshStudio()}><RefreshCw className="h-4 w-4 mr-2" /> Refresh</Button>
       </div>
@@ -144,9 +104,17 @@ export default function StudioPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Create</CardTitle>
-            <CardDescription>Local engines run on your laptop&apos;s worker. AI Hub engines are your private request queue — generate in the app, attach the file, done.</CardDescription>
+            <CardDescription>AI Hub engines only — the local GPU engines were removed from your PC. Queue a request, generate in the app, attach the file.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {!isOwner ? (
+              <p className="text-sm text-muted-foreground rounded-lg bg-muted p-3">
+                Generation is owner-only for now — the AI Hub runs on the owner&apos;s private
+                AI subscriptions, and the local GPU engines were removed. Your gallery and
+                history are below.
+              </p>
+            ) : (
+            <>
             <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="What to create">
               <Button type="button" variant={mode === "image" ? "default" : "outline"} onClick={() => setMode("image")}>
                 <ImageIcon className="h-4 w-4 mr-2" /> Image
@@ -155,12 +123,11 @@ export default function StudioPage() {
                 <Film className="h-4 w-4 mr-2" /> Video
               </Button>
             </div>
-            {mode === "image" && isOwner && (
+            {mode === "image" && (
               <div className="space-y-2">
                 <Label htmlFor="imageEngine">Engine</Label>
-                <select id="imageEngine" value={imageEngine} onChange={e => setImageEngine(e.target.value as "local" | ExternalEngine)}
+                <select id="imageEngine" value={imageEngine} onChange={e => setImageEngine(e.target.value as ExternalEngine)}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  <option value="local">Local — SD 1.5 / DreamShaper (your GPU)</option>
                   {EXTERNAL_ENGINES.map(e => <option key={e} value={e}>{EXTERNAL_LABELS[e]}</option>)}
                 </select>
               </div>
@@ -175,83 +142,12 @@ export default function StudioPage() {
             {mode === "video" && (
               <div className="space-y-2">
                 <Label htmlFor="engine">Engine</Label>
-                <select id="engine" value={engine} onChange={e => pickEngine(e.target.value as "animatediff" | "wan" | ExternalEngine)}
+                <select id="engine" value={engine} onChange={e => setEngine(e.target.value as ExternalEngine)}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  <option value="animatediff">AnimateDiff — fast (SD 1.5, ~2 min)</option>
-                  <option value="wan">Wan 2.1 — quality (real motion, slower)</option>
-                  {isOwner && EXTERNAL_ENGINES.map(e => <option key={e} value={e}>{EXTERNAL_LABELS[e]}</option>)}
+                  {EXTERNAL_ENGINES.map(e => <option key={e} value={e}>{EXTERNAL_LABELS[e]}</option>)}
                 </select>
               </div>
             )}
-            {mode === "video" && (
-              <div className="space-y-2">
-                <Label htmlFor="frames">Clip length</Label>
-                <select id="frames" value={wanActive ? wanFrames : frames}
-                  onChange={e => { if (wanActive) setWanFrames(Number(e.target.value)); else setFrames(Number(e.target.value)); }}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  {engine === "wan" ? (
-                    <>
-                      <option value={33}>Short — 33 frames ≈ 2 seconds</option>
-                      <option value={49}>Medium — 49 frames ≈ 3 seconds</option>
-                      <option value={81}>Full — 81 frames ≈ 5 seconds</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value={16}>Short — 16 frames ≈ 2 seconds</option>
-                      <option value={24}>Longer — 24 frames ≈ 3 seconds</option>
-                    </>
-                  )}
-                </select>
-                <p className="text-xs text-muted-foreground">
-                  {engine === "wan"
-                    ? "Wan renders real motion at 16 fps. A 5-second clip can take 10+ minutes on your GPU — it keeps working in the queue."
-                    : "Short clips are what a 6 GB GPU does well — longer videos get assembled from clips in later phases."}
-                </p>
-              </div>
-            )}
-            {wanActive && (
-              <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
-                <input type="checkbox" checked={upscale} onChange={e => setUpscale(e.target.checked)} className="mt-0.5 accent-primary" />
-                <span className="text-sm">
-                  <span className="font-medium">HD upscale</span>
-                  <span className="block text-muted-foreground">RealESRGAN ×2 after rendering — 832 × 480 becomes 1664 × 960. Adds a few minutes.</span>
-                </span>
-              </label>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="negative">Negative prompt <span className="text-muted-foreground">(what to avoid)</span></Label>
-              <Input id="negative" value={negative} onChange={e => setNegative(e.target.value)}
-                placeholder="blurry, low quality, deformed, watermark" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="size">Size</Label>
-                <select id="size" value={wanActive ? wanSizeId : sizeId}
-                  onChange={e => {
-                    if (wanActive) setWanSizeId(e.target.value as (typeof WAN_SIZES)[number]["id"]);
-                    else setSizeId(e.target.value as (typeof SIZES)[number]["id"]);
-                  }}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
-                  {(wanActive ? WAN_SIZES : SIZES).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="seed">Seed <span className="text-muted-foreground">(blank = random)</span></Label>
-                <Input id="seed" value={seed} onChange={e => setSeed(e.target.value)} placeholder="42" inputMode="numeric" />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="steps">Steps: {steps} <span className="text-muted-foreground">(more = slower, finer)</span></Label>
-              <input id="steps" type="range" min={10} max={40} step={1} value={steps}
-                onChange={e => setSteps(Number(e.target.value))} className="w-full accent-primary" />
-            </div>
-            <label className="flex items-start gap-3 rounded-lg border p-3 cursor-pointer">
-              <input type="checkbox" checked={enhance} onChange={e => setEnhance(e.target.checked)} className="mt-0.5 accent-primary" />
-              <span className="text-sm">
-                <span className="font-medium">Enhance prompt with AI</span>
-                <span className="block text-muted-foreground">Your local Llama expands a rough idea into a detailed prompt before painting. Adds a few seconds.</span>
-              </span>
-            </label>
             {activeExternal && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
                 AI Hub request — only the prompt is used; size and steps don&apos;t apply. Queue it, then: {EXTERNAL_STEPS[activeExternal]}
@@ -264,9 +160,11 @@ export default function StudioPage() {
             </Button>
             {hasQueued && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
-                A job is waiting in the queue. It starts as soon as the worker is running on your PC —
-                ComfyUI open plus <code>worker\venv\Scripts\python.exe worker\worker.py</code> (see ROADMAP_PHASE3_WINDOWS.md).
+                A request is waiting in the queue. AI Hub jobs finish when you attach the
+                result file on the job — see the steps under the engine name.
               </p>
+            )}
+            </>
             )}
           </CardContent>
         </Card>
@@ -302,6 +200,12 @@ export default function StudioPage() {
                           </label>
                           <Button type="button" variant="ghost" size="sm" onClick={() => void cancelJob(j.id)}>Cancel</Button>
                           <span className="text-xs text-muted-foreground">{EXTERNAL_STEPS[j.model as ExternalEngine]}</span>
+                        </div>
+                      )}
+                      {!isExternalJob(j) && j.status === "queued" && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          <Button type="button" variant="ghost" size="sm" onClick={() => void cancelJob(j.id)}>Cancel</Button>
+                          <span className="text-xs text-muted-foreground">Local job — the local engines were removed from the PC, so this can&apos;t run anymore.</span>
                         </div>
                       )}
                     </div>
