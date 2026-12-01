@@ -21,13 +21,23 @@ interface DataCtx {
   events: CalEvent[]; addEvent: (e: CalEvent) => void; deleteEvent: (id: string) => void;
   jobs: GenJob[];
   assets: GenAsset[];
-  createImageJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean }) => Promise<string | null>;
+  createImageJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; engine?: string }) => Promise<string | null>;
   createVideoJob: (input: { prompt: string; negative: string; width: number; height: number; steps: number; seed?: number; enhance: boolean; frames: number; fps: number; engine?: string; upscale?: boolean }) => Promise<string | null>;
+  attachJobResult: (job: GenJob, file: File) => Promise<string | null>;
+  cancelJob: (jobId: string) => Promise<void>;
   refreshStudio: () => Promise<void>;
   displayName: string; setDisplayName: (v: string) => void;
   workspace: string; setWorkspace: (v: string) => void;
 }
 const Ctx = React.createContext<DataCtx | null>(null);
+
+// AI Hub engines: requests the owner fulfils outside the local
+// worker (in that service's app, or with Muse in chat) and then
+// completes by attaching the file in the Studio. The worker skips
+// these jobs; see ROADMAP_AI_HUB_WINDOWS.md.
+export const EXTERNAL_ENGINES = ["muse", "gemini", "chatgpt"] as const;
+const isExternalEngine = (e?: string): boolean =>
+  !!e && (EXTERNAL_ENGINES as readonly string[]).includes(e);
 
 type ProjectRow = Project & { user_id: string };
 type EventRow = CalEvent & { user_id: string };
@@ -176,19 +186,22 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const sb = getSupabase(); const ownerId = userIdRef.current;
       if (!sb || !ownerId) return "Cloud is not configured.";
       const id = "job-" + uid();
+      const external = isExternalEngine(input.engine);
       const params: Record<string, unknown> = {
         width: input.width, height: input.height, steps: input.steps,
         negative: input.negative.trim() || "blurry, low quality, deformed, watermark",
         enhance: input.enhance, filename_prefix: "studio",
       };
+      if (input.engine) params.engine = input.engine;
       if (typeof input.seed === "number" && Number.isFinite(input.seed)) params.seed = input.seed;
       const { error } = await sb.from("jobs").insert({
         id, user_id: ownerId, project_id: null, type: "image", status: "queued",
-        model: "", prompt, params,
+        model: external ? input.engine! : "", prompt, params,
       });
       if (error) return error.message;
       setJobs(prev => [{
-        id, type: "image", status: "queued" as const, prompt, model: "",
+        id, type: "image", status: "queued" as const, prompt,
+        model: external ? input.engine! : "",
         outputUrl: null, error: null, createdAt: new Date().toISOString(),
       }, ...prev]);
       return null;
@@ -208,18 +221,56 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         enhance: input.enhance, frames: input.frames, fps: input.fps,
         filename_prefix: wan ? "wan" : "video",
       };
-      if (wan) { params.engine = "wan"; params.upscale = input.upscale ?? false; }
+      if (input.engine) params.engine = input.engine;
+      if (wan) params.upscale = input.upscale ?? false;
       if (typeof input.seed === "number" && Number.isFinite(input.seed)) params.seed = input.seed;
       const { error } = await sb.from("jobs").insert({
         id, user_id: ownerId, project_id: null, type: "video", status: "queued",
-        model: "", prompt, params,
+        model: isExternalEngine(input.engine) ? input.engine! : "", prompt, params,
       });
       if (error) return error.message;
       setJobs(prev => [{
-        id, type: "video", status: "queued" as const, prompt, model: "",
+        id, type: "video", status: "queued" as const, prompt,
+        model: isExternalEngine(input.engine) ? input.engine! : "",
         outputUrl: null, error: null, createdAt: new Date().toISOString(),
       }, ...prev]);
       return null;
+    },
+    attachJobResult: async (job, file) => {
+      const sb = getSupabase(); const ownerId = userIdRef.current;
+      if (!sb || !ownerId) return "Cloud is not configured.";
+      // Same bucket + own-uid folder the worker uploads to; the
+      // storage policies scope writes to the caller's own folder.
+      const path = `${ownerId}/${job.id}-${file.name}`;
+      const { error: upErr } = await sb.storage.from("assets")
+        .upload(path, file, { contentType: file.type || undefined });
+      if (upErr) return upErr.message;
+      const url = sb.storage.from("assets").getPublicUrl(path).data.publicUrl;
+      const assetId = "asset-" + uid();
+      const { error: aErr } = await sb.from("assets").insert({
+        id: assetId, user_id: ownerId, project_id: null, job_id: job.id,
+        kind: job.type, name: file.name, url,
+        metadata: { engine: job.model, prompt: job.prompt, external: true },
+        updated_at: new Date().toISOString(),
+      });
+      if (aErr) return aErr.message;
+      const { error: jErr } = await sb.from("jobs")
+        .update({ status: "succeeded", output_url: url }).eq("id", job.id);
+      if (jErr) return jErr.message;
+      setAssets(prev => [{
+        id: assetId, jobId: job.id, kind: job.type, name: file.name, url,
+        prompt: job.prompt, createdAt: new Date().toISOString(),
+      }, ...prev]);
+      setJobs(prev => prev.map(j => j.id === job.id
+        ? { ...j, status: "succeeded" as const, outputUrl: url } : j));
+      return null;
+    },
+    cancelJob: async (jobId) => {
+      const sb = getSupabase();
+      if (!sb) return;
+      await sb.from("jobs").update({ status: "cancelled" }).eq("id", jobId);
+      setJobs(prev => prev.map(j => j.id === jobId
+        ? { ...j, status: "cancelled" as const } : j));
     },
     signOut: () => {
       // Full-page navigation on purpose: clears all in-memory state and

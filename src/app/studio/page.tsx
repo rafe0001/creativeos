@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { WandSparkles, RefreshCw, ImagePlus, AlertTriangle, ExternalLink, Film, Image as ImageIcon } from "lucide-react";
-import { useData } from "@/components/data-provider";
+import { useData, EXTERNAL_ENGINES } from "@/components/data-provider";
 import { GenJob } from "@/lib/data";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,23 @@ const WAN_SIZES = [
   { id: "480x832", label: "Portrait (Shorts) — 480 × 832", width: 480, height: 832 },
 ] as const;
 
+// AI Hub: external engines are owner-only — the option is rendered
+// only for the owner's own sign-in, and nobody invited to a project
+// ever sees it. Fulfilment happens in that service's app (or with
+// Muse in chat); the Studio queues the request and takes the file.
+const OWNER_EMAIL = "raaza8244@gmail.com";
+type ExternalEngine = (typeof EXTERNAL_ENGINES)[number];
+const EXTERNAL_LABELS: Record<ExternalEngine, string> = {
+  muse: "Muse — private (best stills, via chat)",
+  gemini: "Gemini — private (Veo video, your Pro app)",
+  chatgpt: "ChatGPT — private (Sora video, app)",
+};
+const EXTERNAL_STEPS: Record<ExternalEngine, string> = {
+  muse: "Ask Muse in chat with this prompt, then attach the file Muse sends you.",
+  gemini: "Generate it in your Gemini app (Veo), download the clip, then attach it here.",
+  chatgpt: "Generate it in the ChatGPT app (Sora), download the clip, then attach it here.",
+};
+
 const STATUS_STYLE: Record<GenJob["status"], string> = {
   queued: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
   running: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
@@ -34,9 +51,12 @@ function StatusChip({ status }: { status: GenJob["status"] }) {
 }
 
 export default function StudioPage() {
-  const { jobs, assets, createImageJob, createVideoJob, refreshStudio } = useData();
+  const { jobs, assets, createImageJob, createVideoJob, refreshStudio, userEmail, attachJobResult, cancelJob } = useData();
   const [mode, setMode] = React.useState<"image" | "video">("image");
-  const [engine, setEngine] = React.useState<"animatediff" | "wan">("animatediff");
+  const [engine, setEngine] = React.useState<"animatediff" | "wan" | ExternalEngine>("animatediff");
+  const [imageEngine, setImageEngine] = React.useState<"local" | ExternalEngine>("local");
+  const [attachingId, setAttachingId] = React.useState<string | null>(null);
+  const [attachError, setAttachError] = React.useState<string | null>(null);
   const [frames, setFrames] = React.useState(16);
   const [wanFrames, setWanFrames] = React.useState(81);
   const [wanSizeId, setWanSizeId] = React.useState<(typeof WAN_SIZES)[number]["id"]>("832x480");
@@ -63,10 +83,26 @@ export default function StudioPage() {
   const media = assets.filter(a => a.kind === "image" || a.kind === "video");
   const hasQueued = jobs.some(j => j.status === "queued");
   const wanActive = mode === "video" && engine === "wan";
+  const isOwner = (userEmail ?? "").toLowerCase() === OWNER_EMAIL;
+  const isExternalJob = (j: GenJob) => (EXTERNAL_ENGINES as readonly string[]).includes(j.model);
+  const activeExternal: ExternalEngine | null =
+    mode === "video"
+      ? (engine === "muse" || engine === "gemini" || engine === "chatgpt" ? engine : null)
+      : (imageEngine !== "local" ? imageEngine : null);
 
-  const pickEngine = (e: "animatediff" | "wan") => {
+  const pickEngine = (e: "animatediff" | "wan" | ExternalEngine) => {
     setEngine(e);
-    setSteps(e === "wan" ? 30 : 20);
+    if (e === "wan") setSteps(30);
+    else if (e === "animatediff") setSteps(20);
+  };
+
+  const onAttach = async (job: GenJob, file: File | undefined) => {
+    if (!file) return;
+    setAttachError(null);
+    setAttachingId(job.id);
+    const err = await attachJobResult(job, file);
+    setAttachingId(null);
+    if (err) setAttachError(err);
   };
 
   const generate = async () => {
@@ -89,7 +125,7 @@ export default function StudioPage() {
           engine,
           upscale: wanActive ? upscale : undefined,
         })
-      : await createImageJob(base);
+      : await createImageJob({ ...base, engine: imageEngine !== "local" ? imageEngine : undefined });
     setBusy(false);
     if (err) setError(err);
   };
@@ -108,7 +144,7 @@ export default function StudioPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Create</CardTitle>
-            <CardDescription>Jobs run on your laptop&apos;s worker — AnimateDiff for fast clips, Wan 2.1 for quality.</CardDescription>
+            <CardDescription>Local engines run on your laptop&apos;s worker. AI Hub engines are your private request queue — generate in the app, attach the file, done.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="What to create">
@@ -119,6 +155,16 @@ export default function StudioPage() {
                 <Film className="h-4 w-4 mr-2" /> Video
               </Button>
             </div>
+            {mode === "image" && isOwner && (
+              <div className="space-y-2">
+                <Label htmlFor="imageEngine">Engine</Label>
+                <select id="imageEngine" value={imageEngine} onChange={e => setImageEngine(e.target.value as "local" | ExternalEngine)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
+                  <option value="local">Local — SD 1.5 / DreamShaper (your GPU)</option>
+                  {EXTERNAL_ENGINES.map(e => <option key={e} value={e}>{EXTERNAL_LABELS[e]}</option>)}
+                </select>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="prompt">Prompt</Label>
               <Textarea id="prompt" rows={3} value={prompt} onChange={e => setPrompt(e.target.value)}
@@ -129,10 +175,11 @@ export default function StudioPage() {
             {mode === "video" && (
               <div className="space-y-2">
                 <Label htmlFor="engine">Engine</Label>
-                <select id="engine" value={engine} onChange={e => pickEngine(e.target.value as "animatediff" | "wan")}
+                <select id="engine" value={engine} onChange={e => pickEngine(e.target.value as "animatediff" | "wan" | ExternalEngine)}
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm">
                   <option value="animatediff">AnimateDiff — fast (SD 1.5, ~2 min)</option>
                   <option value="wan">Wan 2.1 — quality (real motion, slower)</option>
+                  {isOwner && EXTERNAL_ENGINES.map(e => <option key={e} value={e}>{EXTERNAL_LABELS[e]}</option>)}
                 </select>
               </div>
             )}
@@ -205,10 +252,15 @@ export default function StudioPage() {
                 <span className="block text-muted-foreground">Your local Llama expands a rough idea into a detailed prompt before painting. Adds a few seconds.</span>
               </span>
             </label>
+            {activeExternal && (
+              <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
+                AI Hub request — only the prompt is used; size and steps don&apos;t apply. Queue it, then: {EXTERNAL_STEPS[activeExternal]}
+              </p>
+            )}
             {error && <p className="text-sm text-red-500 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {error}</p>}
             <Button className="w-full" onClick={generate} disabled={busy || !prompt.trim()}>
               {mode === "video" ? <Film className="h-4 w-4 mr-2" /> : <ImagePlus className="h-4 w-4 mr-2" />}
-              {busy ? "Queuing…" : mode === "video" ? "Generate video" : "Generate image"}
+              {busy ? "Queuing…" : activeExternal ? "Queue request" : mode === "video" ? "Generate video" : "Generate image"}
             </Button>
             {hasQueued && (
               <p className="text-xs text-muted-foreground rounded-lg bg-muted p-3">
@@ -225,6 +277,7 @@ export default function StudioPage() {
             <CardDescription>Newest first. Status updates automatically every few seconds.</CardDescription>
           </CardHeader>
           <CardContent>
+            {attachError && <p className="text-sm text-red-500 mb-3 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {attachError}</p>}
             {jobs.length === 0 ? (
               <p className="text-sm text-muted-foreground">No generations yet — write a prompt and hit Generate.</p>
             ) : (
@@ -235,9 +288,21 @@ export default function StudioPage() {
                       <p className="text-sm font-medium truncate">{j.prompt || "(no prompt)"}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {new Date(j.createdAt).toLocaleString()} • {j.type}
+                        {isExternalJob(j) && <> • AI Hub: {j.model}</>}
                       </p>
                       {j.status === "failed" && j.error && (
                         <p className="text-xs text-red-500 mt-1 break-words">{j.error}</p>
+                      )}
+                      {isExternalJob(j) && j.status === "queued" && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                          <label className="inline-flex items-center h-8 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground cursor-pointer hover:bg-primary/90">
+                            {attachingId === j.id ? "Uploading…" : "Attach result file"}
+                            <input type="file" accept={j.type === "video" ? "video/*" : "image/*"} className="hidden"
+                              onChange={e => { void onAttach(j, e.target.files?.[0]); e.target.value = ""; }} />
+                          </label>
+                          <Button type="button" variant="ghost" size="sm" onClick={() => void cancelJob(j.id)}>Cancel</Button>
+                          <span className="text-xs text-muted-foreground">{EXTERNAL_STEPS[j.model as ExternalEngine]}</span>
+                        </div>
                       )}
                     </div>
                     <StatusChip status={j.status} />

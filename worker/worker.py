@@ -75,6 +75,11 @@ def now_iso():
 
 # ---------------------------------------------------------------- supabase
 
+# AI Hub engines (Studio, owner-only): jobs for these are requests
+# the owner fulfils outside the worker — see ROADMAP_AI_HUB_WINDOWS.md.
+EXTERNAL_ENGINES = ("muse", "gemini", "chatgpt")
+
+
 class Supabase:
     """Minimal Supabase Auth + REST client scoped to one signed-in user."""
 
@@ -132,11 +137,21 @@ class Supabase:
         return resp.json() if resp.content else None
 
     def next_queued_job(self):
+        # AI Hub jobs (params.engine in EXTERNAL_ENGINES) are
+        # fulfilled by hand: the owner generates in that service's
+        # app or in chat and attaches the file in the Studio. Never
+        # claim them here — scan past them so a waiting Hub job
+        # cannot starve the local jobs queued behind it.
         rows = self.request(
             "GET", "jobs",
-            params={"status": "eq.queued", "order": "created_at.asc", "limit": "1"},
+            params={"status": "eq.queued", "order": "created_at.asc",
+                    "limit": "25"},
         )
-        return rows[0] if rows else None
+        for row in rows or []:
+            if (row.get("params") or {}).get("engine") \
+                    not in EXTERNAL_ENGINES:
+                return row
+        return None
 
     def update_job(self, job_id, **fields):
         fields["updated_at"] = now_iso()

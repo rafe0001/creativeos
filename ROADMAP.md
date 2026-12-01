@@ -170,6 +170,16 @@ Quantized, hardware-compatible models only.
   interpolation stage (32/64 fps) — needs the
   ComfyUI-Frame-Interpolation add-on + a node probe, then a
   small worker/Studio patch. See ROADMAP_PHASE5_WAN_WINDOWS.md.
+- **AI Hub (1 Dec 2026):** Muse / Gemini / ChatGPT added to
+  the Studio as owner-only *request* engines — subscriptions
+  work in their own apps, not inside websites, so a Hub job is
+  queued in the Studio, generated where it lives (Muse chat,
+  the Gemini app on the owner's Pro account, the ChatGPT app),
+  and completed by attaching the file; the result lands in the
+  gallery labelled by engine. The worker scans past Hub jobs
+  and never claims them. See ROADMAP_AI_HUB_WINDOWS.md. Next:
+  Team mode — one task flowing through several AIs, each
+  doing the stage it is best at.
 
 ### Phase 6 — AI UGC Creator ⬜ Not started
 
